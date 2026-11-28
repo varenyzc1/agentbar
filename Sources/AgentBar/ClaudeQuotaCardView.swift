@@ -107,7 +107,7 @@ struct ClaudeQuotaCardView: View {
 
     private func color(_ severity: CodexQuotaSeverity) -> Color {
         switch severity {
-        case .ok: return AgentBarStyle.green
+        case .ok: return AgentBarStyle.accent(colorScheme)
         case .warning: return AgentBarStyle.yellow
         case .critical: return AgentBarStyle.red
         }

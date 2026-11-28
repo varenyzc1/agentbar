@@ -23,6 +23,18 @@ public enum MenuBarQuotaPresentation {
         }
     }
 
+    public static func antigravityTitles(
+        items: [AntigravityMenuBarQuotaItem], snapshot: AntigravityQuotaSnapshot, now: Date
+    ) -> [String] {
+        titles(items: items, displayStyle: \.displayStyle) { item in
+            guard item.isEnabled, let reading = snapshot.mostConstrainedBucket(for: item.key, now: now) else { return nil }
+            return item.displayStyle.title(
+                provider: "Antigravity", windowLabel: item.key.rawValue,
+                percent: item.percent(remainingFraction: reading.remainingFraction)
+            )
+        }
+    }
+
     private static func titles<Item>(
         items: [Item], displayStyle: WritableKeyPath<Item, MenuBarQuotaDisplayStyle>,
         title: (Item) -> String?
@@ -67,5 +79,11 @@ public extension ClaudeMenuBarQuotaItem {
             provider: "Claude", windowLabel: key.label,
             percent: basis == .used ? window.usedPercent : window.remainingPercent
         )
+    }
+}
+
+public extension AntigravityMenuBarQuotaItem {
+    func percent(remainingFraction: Double) -> Double {
+        (basis == .used ? 1 - remainingFraction : remainingFraction) * 100
     }
 }

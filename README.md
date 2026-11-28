@@ -82,7 +82,9 @@ open .build/AgentBar.app
 
 ## Settings
 
-The Settings window lets you configure menu bar display, language, refresh behavior, launch at login, token and cost budgets, maintenance actions, and updates.
+The menu bar panel groups remaining quota by provider, with aligned 5h and 7d columns. Select a provider to see its detailed quota and reset times. AgentBar follows the system appearance and uses Liquid Glass on macOS 26.
+
+Settings are organized into **Menu Bar**, **Panel modules**, **Refresh**, and **Data**. Choose a provider in **Menu Bar** to set its display preferences.
 
 <img src="docs/assets/agentbar-settings.png" alt="AgentBar settings" width="560">
 
@@ -96,15 +98,21 @@ In **Settings → Menu Bar**, Codex and Claude each have separate **5h** and **7
 
 The menu bar shows each service name only once, at its first visible Detailed item. Windows for the same service are separated by spaces; services are separated by `·`, for example `Codex 5h 25% 7d 40% · Claude 5h 25% 7d 40%`.
 
+### Antigravity
+
+AgentBar reads token history from local Antigravity desktop and CLI conversation databases. In **Settings → Panel modules**, enable **Antigravity quota** to see remaining quota by model group and window. Refresh with the desktop app open, or sign in to Antigravity CLI (1.1.11 or later) for quota updates while the desktop app is closed. When neither source is available, AgentBar shows the last successful reading and its timestamp.
+
+In **Settings → Menu Bar**, choose **Antigravity**, select **Plan**, and turn on **5h** or **7d** to show the selected window directly in the menu bar. Each window displays the lowest remaining quota across model groups and has its own Used / Remaining and Detailed / Compact settings.
+
 ### Claude subscription quota
 
-Claude quota uses Claude Code's documented `statusLine` data by default. In **Settings → Claude quota**, click **Enable**, then use Claude Code normally; subscription quota fields usually appear after an API response. AgentBar wraps the existing status line command while preserving its input, output, and other settings. **Disable** restores the original configuration. The collector ships in the app bundle and can also be installed with `swift run AgentBarStatusline install`.
+Claude quota uses Claude Code's documented `statusLine` data by default. In **Settings → Refresh → Claude quota**, click **Enable**, then use Claude Code normally; subscription quota fields usually appear after an API response. AgentBar wraps the existing status line command while preserving its input, output, and other settings. **Disable** restores the original configuration. The collector ships in the app bundle and can also be installed with `swift run AgentBarStatusline install`.
 
 The collector saves only quota windows, reset times, observation times, and digests for session/account isolation under `agentbar-statusline/` in the Claude configuration directory. AgentBar checks this local data every 5 seconds without Claude quota requests or Keychain reads. Idle sessions show cached data; repainting an unchanged status line does not renew its age, and expired windows never imply a full quota reset.
 
 Click **Query online** for an explicit fresh lookup or any returned Sonnet/Opus weekly limits. Only this action reads Claude Code's existing OAuth credentials and requests the usage endpoint; it may prompt for Keychain access and respects existing 429 cooldowns. AgentBar never rotates or overwrites credentials. Run `claude auth login` if the login expires. Ordinary scans, refreshes, and saving a proxy do not trigger online lookups.
 
-Claude requests follow the macOS system proxy by default. In **Settings → Claude proxy**, choose **Manual**, enter an HTTP, HTTPS, or SOCKS5 address including its port (for example `http://127.0.0.1:7890`), and click **Apply proxy**. This setting applies only to Claude quota requests and outbound IP checks. Proxy authentication in the address is not supported, and a failed manual proxy never falls back to a direct connection. Claude quota network queries run only when explicitly requested.
+Claude requests follow the macOS system proxy by default. In **Settings → Refresh → Claude proxy**, choose **Manual**, enter an HTTP, HTTPS, or SOCKS5 address including its port (for example `http://127.0.0.1:7890`), and click **Apply proxy**. This setting applies only to Claude quota requests and outbound IP checks. Proxy authentication in the address is not supported, and a failed manual proxy never falls back to a direct connection. Claude quota network queries run only when explicitly requested.
 
 **Check outbound IP** tests the proxy currently selected in the form, even before applying it. It requests `https://api.anthropic.com/cdn-cgi/trace` using the same network configuration as quota requests and displays the IPv4 or IPv6 address observed by that host at the time of the check. It requires no login, sends no OAuth credentials, and does not save the IP. Changing the proxy clears the result. This diagnostic endpoint may change; a successful IP check does not verify quota access.
 

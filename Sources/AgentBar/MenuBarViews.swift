@@ -18,11 +18,12 @@ private final class SettingsWindowManager {
 
         let copy = AgentBarCopy(language: model.settings.language)
         let hostingView = NSHostingView(rootView: SettingsView(model: model))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
-                              styleMask: [.titled, .closable],
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsView.initialSize),
+                              styleMask: [.titled, .closable, .resizable],
                               backing: .buffered,
                               defer: false)
         window.title = copy.settingsWindowTitle
+        window.contentMinSize = SettingsView.minimumSize
         window.contentView = hostingView
         window.center()
         window.isReleasedWhenClosed = false
@@ -53,19 +54,23 @@ struct MenuBarLabelView: View {
 struct MenuBarPanelView: View {
     @ObservedObject var model: AgentBarModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @State private var openingAnimationID = 0
     @State private var showsUsageRangeControl = false
-    @State private var selectedUsageRange: UsagePanelRange = .sevenDays
+    @State private var selectedUsageRange: UsagePanelRange = .today
     @State private var usageDetailsMode: UsageDetailsMode = .models
     @State private var topModelLimit: TopModelLimit = .three
     @State private var customStartDate = Date().addingTimeInterval(-29 * 86_400)
     @State private var customEndDate = Date()
     @State private var hoveredUsageChartModule: PanelModule?
 
-    private static let panelWidth: CGFloat = 500
+    @State private var expandedProvider: AgentBarQuotaProvider?
+    @State private var expandedUsageSections: Set<PanelModule> = []
+    @State private var measuredContentHeight: CGFloat = 305
+
+    private static let panelWidth: CGFloat = 420
     private static let panelPadding: CGFloat = 16
-    private static let panelOuterWidth = panelWidth + panelPadding * 2
-    private static let contentMinHeight: CGFloat = 520
+
     private var copy: AgentBarCopy {
         AgentBarCopy(language: model.settings.language)
     }
@@ -74,36 +79,38 @@ struct MenuBarPanelView: View {
         let usageWindow = selectedUsageWindow
         VStack(alignment: .leading, spacing: 0) {
             header
-                .frame(width: Self.panelWidth, alignment: .leading)
                 .padding(.horizontal, Self.panelPadding)
-                .padding(.top, Self.panelPadding)
-                .padding(.bottom, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 11)
 
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical) {
                 panelContent(usageWindow: usageWindow)
-                    .frame(width: Self.panelWidth, alignment: .leading)
                     .padding(.horizontal, Self.panelPadding)
-                    .padding(.bottom, 14)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: PanelContentHeight.self, value: proxy.size.height)
+                        }
+                    }
+                    .background {
+                        CompactVerticalScroller().allowsHitTesting(false)
+                    }
             }
-            .layoutPriority(1)
-            .frame(minHeight: Self.contentMinHeight, alignment: .top)
+            .frame(height: min(measuredContentHeight, max(120, panelMaxHeight - 105)))
+            .onPreferenceChange(PanelContentHeight.self) { height in
+                if height > 0 { measuredContentHeight = ceil(height) }
+            }
 
             footer
-                .frame(width: Self.panelWidth, alignment: .leading)
                 .padding(.horizontal, Self.panelPadding)
-                .padding(.top, 10)
-                .padding(.bottom, Self.panelPadding)
+                .padding(.top, 9)
+                .padding(.bottom, 11)
         }
-        .frame(width: Self.panelOuterWidth, alignment: .top)
-        .frame(maxHeight: panelMaxHeight, alignment: .top)
-        .agentBarPanelBackground()
-        .onAppear {
-            replayOpeningEffects()
-            model.popoverOpened()
+        .frame(width: Self.panelWidth, alignment: .top)
+        .modifier(AgentBarWindowSurface())
+        .background {
+            PanelWindowOpeningObserver(onOpen: replayOpeningEffects).allowsHitTesting(false)
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            replayOpeningEffects()
-        }
+        .onAppear(perform: model.popoverOpened)
     }
 
     private var panelMaxHeight: CGFloat {
@@ -113,9 +120,40 @@ struct MenuBarPanelView: View {
         return max(420, visibleHeight - 72)
     }
 
+    private struct PanelContentHeight: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+            value = max(value, nextValue())
+        }
+    }
+
+    private struct Section: Identifiable {
+        enum Kind {
+            case overview, quota, usage
+        }
+
+        let kind: Kind
+        let id: PanelModule
+        var modules: [PanelModule]
+
+        static func group(_ modules: [PanelModule]) -> [Self] {
+            var sections: [Self] = []
+            for module in modules {
+                let kind: Kind = module == .summary ? .overview : (AgentBarQuotaProvider(module: module) == nil ? .usage : .quota)
+                if sections.last?.kind == kind {
+                    sections[sections.count - 1].modules.append(module)
+                } else {
+                    sections.append(Self(kind: kind, id: module, modules: [module]))
+                }
+            }
+            return sections
+        }
+    }
+
     private func panelContent(usageWindow: UsageWindowSnapshot) -> some View {
-        let modules = visiblePanelModules
-        return VStack(alignment: .leading, spacing: 14) {
+        let sections = Section.group(visiblePanelModules)
+        return VStack(alignment: .leading, spacing: 11) {
             if showsUsageRangeControl {
                 UsageRangeControlView(
                     selection: $selectedUsageRange,
@@ -123,14 +161,70 @@ struct MenuBarPanelView: View {
                     customEndDate: $customEndDate,
                     language: model.settings.language
                 )
-                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            if modules.isEmpty {
+            if sections.isEmpty {
                 noVisibleModulesCard
             } else {
-                ForEach(modules) { module in
-                    panelModuleView(module, usageWindow: usageWindow)
+                ForEach(sections) { section in
+                    if section.id != sections.first?.id {
+                        Divider()
+                    }
+                    switch section.kind {
+                    case .overview:
+                        UsageWindowSummaryView(
+                            window: usageWindow,
+                            recentDays: recentThirtyDayUsage.suffix(7),
+                            language: model.settings.language,
+                            openingAnimationID: openingAnimationID
+                        )
+                    case .quota:
+                        QuotaOverviewView(
+                            model: model,
+                            providers: section.modules.compactMap(AgentBarQuotaProvider.init(module:)),
+                            expandedProvider: $expandedProvider,
+                            detail: quotaDetail
+                        )
+                    case .usage:
+                        usageSection(section, window: usageWindow)
+                            .zIndex(section.modules.contains(where: { $0 == hoveredUsageChartModule }) ? 100 : 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private func usageSection(_ section: Section, window: UsageWindowSnapshot) -> some View {
+        let isExpanded = expandedUsageSections.contains(section.id)
+        let title = section.modules.count == 1 ? copy.panelModuleTitle(section.id) : copy.usageDetails
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(reducesMotion ? nil : .easeInOut(duration: 0.16)) {
+                    if isExpanded {
+                        expandedUsageSections.remove(section.id)
+                    } else {
+                        expandedUsageSections.insert(section.id)
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .agentBarSecondaryText()
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 21)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isExpanded ? .isSelected : [])
+
+            if isExpanded {
+                ForEach(section.modules) { module in
+                    usageModule(module, window: window)
                         .zIndex(hoveredUsageChartModule == module ? 100 : 0)
                 }
             }
@@ -138,13 +232,11 @@ struct MenuBarPanelView: View {
     }
 
     @ViewBuilder
-    private func panelModuleView(_ module: PanelModule, usageWindow: UsageWindowSnapshot) -> some View {
+    private func usageModule(_ module: PanelModule, window: UsageWindowSnapshot) -> some View {
         switch module {
-        case .summary:
-            UsageWindowSummaryView(window: usageWindow, language: model.settings.language)
         case .details:
             ModelUsageDetailsView(
-                window: usageWindow,
+                window: window,
                 mode: $usageDetailsMode,
                 topLimit: $topModelLimit,
                 language: model.settings.language
@@ -161,7 +253,21 @@ struct MenuBarPanelView: View {
                 language: model.settings.language,
                 onHoverChange: { updateUsageChartHover(.yearlyTrend, isHovering: $0) }
             )
-        case .codexQuota:
+        case .heatmap:
+            UsageHeatmapView(
+                days: model.usageSummary.heatmapDays,
+                language: model.settings.language,
+                animationID: openingAnimationID
+            )
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func quotaDetail(_ provider: AgentBarQuotaProvider) -> some View {
+        switch provider {
+        case .codex:
             CodexQuotaCardView(
                 state: model.quotaState,
                 quotaItems: model.settings.sanitized.codexMenuBarQuotaItems,
@@ -174,7 +280,7 @@ struct MenuBarPanelView: View {
                     Task { await model.refreshResetCredits() }
                 }
             )
-        case .claudeQuota:
+        case .claude:
             ClaudeQuotaCardView(
                 state: model.claudeQuotaState,
                 basis: model.settings.claudeQuotaPercentBasis,
@@ -184,7 +290,7 @@ struct MenuBarPanelView: View {
                 language: model.settings.language,
                 onRefresh: { Task { await model.queryClaudeQuotaOnline() } }
             )
-        case .grokQuota:
+        case .grok:
             GrokQuotaCardView(
                 state: model.grokQuotaState,
                 basis: model.settings.sanitized.grokQuotaPercentBasis,
@@ -192,12 +298,8 @@ struct MenuBarPanelView: View {
                 now: Date(),
                 language: model.settings.language
             )
-        case .heatmap:
-            UsageHeatmapView(
-                days: model.usageSummary.heatmapDays,
-                language: model.settings.language,
-                animationID: openingAnimationID
-            )
+        case .antigravity:
+            AntigravityQuotaCardView(state: model.antigravityQuotaState, language: model.settings.language)
         }
     }
 
@@ -312,32 +414,44 @@ struct MenuBarPanelView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("AgentBar")
-                    .font(.headline)
-                Text(copy.statusMessage(model.statusMessage))
-                    .font(.caption)
-                    .foregroundStyle(model.errorMessage == nil ? AgentBarStyle.secondaryText(colorScheme) : AgentBarStyle.red)
-                    .lineLimit(1)
-            }
+        HStack(spacing: 7) {
+            Text("AgentBar")
+                .font(.system(size: 16, weight: .semibold))
+                .agentBarPrimaryText()
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            headerActions
+        }
+    }
 
-            Spacer()
+    @ViewBuilder
+    private var headerActions: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: 4) { headerButtons }
+        } else {
+            headerButtons
+        }
+        #else
+        headerButtons
+        #endif
+    }
 
+    private var headerButtons: some View {
+        HStack(spacing: 7) {
             Button {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(reducesMotion ? nil : .easeOut(duration: 0.16)) {
                     showsUsageRangeControl.toggle()
                 }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "calendar")
-                    Text(selectedUsageRange.title(copy: copy))
-                        .monospacedDigit()
+                    Text(selectedUsageRange.title(copy: copy)).monospacedDigit()
                     Image(systemName: showsUsageRangeControl ? "chevron.up" : "chevron.down")
-                        .imageScale(.small)
+                        .font(.system(size: 8, weight: .semibold))
                 }
             }
-            .buttonStyle(AgentBarCommandButtonStyle())
+            .buttonStyle(AgentBarGlassButtonStyle())
             .help(showsUsageRangeControl ? copy.collapseRange : copy.expandRange)
 
             Button {
@@ -345,9 +459,11 @@ struct MenuBarPanelView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(AgentBarIconButtonStyle())
+            .buttonStyle(AgentBarGlassButtonStyle(isIcon: true))
+            .accessibilityLabel(copy.refresh)
             .help(copy.refresh)
             .disabled(model.isRefreshing)
+            .opacity(model.isRefreshing ? 0.55 : 1)
 
             Button {
                 let menuBarWindow = NSApp.keyWindow
@@ -358,23 +474,30 @@ struct MenuBarPanelView: View {
             } label: {
                 Image(systemName: "gearshape")
             }
-            .buttonStyle(AgentBarIconButtonStyle())
+            .buttonStyle(AgentBarGlassButtonStyle(isIcon: true))
+            .accessibilityLabel(copy.settings)
             .help(copy.settings)
         }
     }
 
     private var footer: some View {
         HStack {
-            Text(lastRefreshText)
+            Text(model.errorMessage == nil ? lastRefreshText : copy.statusMessage(model.statusMessage))
                 .font(.caption)
-                .agentBarSecondaryText()
+                .foregroundStyle(model.errorMessage == nil ? AgentBarStyle.secondaryText(colorScheme) : AgentBarStyle.red)
+                .help(model.errorMessage ?? lastRefreshText)
             Spacer()
             Button {
                 NSApplication.shared.terminate(nil)
             } label: {
                 Image(systemName: "power")
+                    .font(.caption.weight(.medium))
+                    .agentBarSecondaryText()
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(AgentBarIconButtonStyle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(copy.quit)
             .help(copy.quit)
         }
     }
@@ -616,8 +739,8 @@ struct GrokQuotaCardView: View {
 
     private func productColor(_ product: String) -> Color {
         switch normalizedProduct(product) {
-        case "1", "PRODUCT_API": return .blue
-        case "2", "PRODUCT_GROK_BUILD": return AgentBarStyle.green
+        case "1", "PRODUCT_API": return .indigo
+        case "2", "PRODUCT_GROK_BUILD": return AgentBarStyle.accent(colorScheme)
         case "3", "PRODUCT_GROK_PLUGINS": return .orange
         case "4", "PRODUCT_CHAT": return .cyan
         case "5", "PRODUCT_IMAGINE": return .purple
@@ -636,7 +759,7 @@ struct GrokQuotaCardView: View {
 
     private func color(for severity: CodexQuotaSeverity) -> Color {
         switch severity {
-        case .ok: return AgentBarStyle.green
+        case .ok: return AgentBarStyle.accent(colorScheme)
         case .warning: return AgentBarStyle.yellow
         case .critical: return AgentBarStyle.red
         }
@@ -987,7 +1110,7 @@ struct CodexQuotaCardView: View {
     private func resetCreditColor(_ status: String) -> Color {
         switch status.lowercased() {
         case "available":
-            return AgentBarStyle.green
+            return AgentBarStyle.accent(colorScheme)
         case "redeemed":
             return AgentBarStyle.secondaryText(colorScheme)
         case "expired":
@@ -1006,7 +1129,7 @@ struct CodexQuotaCardView: View {
     private func color(for severity: CodexQuotaSeverity) -> Color {
         switch severity {
         case .ok:
-            return AgentBarStyle.green
+            return AgentBarStyle.accent(colorScheme)
         case .warning:
             return AgentBarStyle.yellow
         case .critical:
@@ -1081,6 +1204,7 @@ private func percent(for window: CodexQuotaWindow, basis: CodexQuotaPercentBasis
 }
 
 struct MeterRowView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let window: CodexQuotaWindow?
     let key: CodexQuotaKey
     let basis: CodexQuotaPercentBasis
@@ -1132,7 +1256,7 @@ struct MeterRowView: View {
         guard let window else { return .secondary }
         switch window.severity {
         case .ok:
-            return AgentBarStyle.green
+            return AgentBarStyle.accent(colorScheme)
         case .warning:
             return AgentBarStyle.yellow
         case .critical:
@@ -1586,10 +1710,10 @@ private struct AgentBarCalendarPicker: View {
 
     private func dayBackground(_ day: Date) -> some View {
         RoundedRectangle(cornerRadius: 6, style: .circular)
-            .fill(isSelected(day) ? AgentBarStyle.green : AgentBarStyle.fieldBackground(colorScheme))
+            .fill(isSelected(day) ? AgentBarStyle.selectionFill(colorScheme) : AgentBarStyle.fieldBackground(colorScheme))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .circular)
-                    .stroke(isToday(day) && !isSelected(day) ? AgentBarStyle.green.opacity(0.55) : Color.clear, lineWidth: 0.8)
+                    .stroke(isToday(day) && !isSelected(day) ? AgentBarStyle.accent(colorScheme).opacity(0.55) : Color.clear, lineWidth: 0.8)
             )
     }
 
@@ -1598,53 +1722,102 @@ private struct AgentBarCalendarPicker: View {
     }
 }
 
-struct UsageWindowSummaryView: View {
-    let window: UsageWindowSnapshot
-    let language: AppLanguage
+private struct PanelWindowOpeningObserver: NSViewRepresentable {
+    let onOpen: () -> Void
 
-    private var copy: AgentBarCopy {
-        AgentBarCopy(language: language)
+    func makeNSView(context: Context) -> ObserverView {
+        ObserverView()
     }
+
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.onOpen = onOpen
+    }
+
+    final class ObserverView: NSView {
+        var onOpen: (() -> Void)?
+        private var visibilityObservation: NSKeyValueObservation?
+        private var wasVisible = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            wasVisible = false
+            visibilityObservation = window?.observe(\.isVisible, options: [.initial, .new]) { [weak self] _, _ in
+                // AppKit can change visibility more than once while ordering a window.
+                DispatchQueue.main.async { self?.updateVisibility() }
+            }
+        }
+
+        private func updateVisibility() {
+            let isVisible = window?.isVisible == true
+            let didOpen = isVisible && !wasVisible
+            wasVisible = isVisible
+            if didOpen { onOpen?() }
+        }
+    }
+}
+
+struct UsageWindowSummaryView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let window: UsageWindowSnapshot
+    let recentDays: ArraySlice<DailyUsage>
+    let language: AppLanguage
+    let openingAnimationID: Int
+
+    private var copy: AgentBarCopy { AgentBarCopy(language: language) }
 
     var body: some View {
-        HStack(spacing: 8) {
-            metricTile(title: copy.total, value: AgentBarFormatters.compactTokens(window.total.totalTokens), footnote: AgentBarFormatters.usd(window.costUSD))
-            metricTile(title: copy.input, value: AgentBarFormatters.compactTokens(window.total.inputTokens), footnote: nil)
-            metricTile(title: copy.output, value: AgentBarFormatters.compactTokens(outputTokens), footnote: nil)
-            metricTile(title: copy.cached, value: AgentBarFormatters.compactTokens(cachedTokens), footnote: cacheRateText)
+        let total = window.total
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy.usageOverviewTitle(window.range))
+                        .font(.system(size: 11, weight: .medium))
+                        .agentBarSecondaryText()
+                    UsageTotalView(
+                        tokens: total.totalTokens,
+                        tokensLabel: copy.tokens,
+                        openingAnimationID: window.range == .today ? openingAnimationID : nil
+                    )
+                    Text(AgentBarFormatters.usd(window.costUSD))
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .agentBarSecondaryText()
+                }
+                Spacer(minLength: 0)
+                recentChart
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { tokenBreakdown(total) }
+                VStack(alignment: .leading, spacing: 3) { tokenBreakdown(total) }
+            }
+            .font(.caption.monospacedDigit())
+            .agentBarSecondaryText()
         }
+        .agentBarPrimaryText()
     }
 
-    private var outputTokens: Int64 {
-        window.total.outputTokens + window.total.reasoningOutputTokens
-    }
-
-    private var cachedTokens: Int64 {
-        window.total.cachedInputTokens + window.total.cacheCreationInputTokens
-    }
-
-    private var cacheRateText: String? {
-        guard window.total.totalTokens > 0 else { return nil }
-        return AgentBarFormatters.percent(Double(cachedTokens) / Double(window.total.totalTokens) * 100)
-    }
-
-    private func metricTile(title: String, value: String, footnote: String?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .agentBarSecondaryText()
-            Text(value)
-                .font(.system(.title3, design: .rounded).weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-            Text(footnote ?? " ")
-                .font(.caption2.monospacedDigit())
-                .agentBarSecondaryText()
-                .lineLimit(1)
+    private var recentChart: some View {
+        let maxTokens = max(1, recentDays.map(\.totalTokens).max() ?? 1)
+        return HStack(alignment: .bottom, spacing: 4) {
+            ForEach(recentDays) { day in
+                let intensity = Double(day.totalTokens) / Double(maxTokens)
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(AgentBarStyle.accent(colorScheme).opacity(day.day == recentDays.last?.day ? 1 : 0.73))
+                    .frame(minWidth: 5, maxWidth: 16)
+                    .frame(height: max(2, intensity * 33))
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .agentBarCard()
+        .frame(maxWidth: 134, minHeight: 33, alignment: .bottomTrailing)
+        .padding(.bottom, 4)
+        .accessibilityLabel(copy.recentUsage)
+        .help(copy.recentUsage)
+    }
+
+    @ViewBuilder
+    private func tokenBreakdown(_ total: DailyUsage) -> some View {
+        Text("\(copy.input) \(AgentBarFormatters.compactTokens(total.inputTokens))")
+        Text("\(copy.output) \(AgentBarFormatters.compactTokens(total.outputTokens + total.reasoningOutputTokens))")
+        Text("\(copy.cached) \(AgentBarFormatters.compactTokens(total.cachedInputTokens + total.cacheCreationInputTokens))")
     }
 }
 
@@ -1727,6 +1900,7 @@ struct ModelUsageDetailsView: View {
 }
 
 private struct ModelUsageDetailRow: View {
+    @Environment(\.colorScheme) private var colorScheme
     let model: ModelUsageBreakdown
     let maxTokens: Int64
     let language: AppLanguage
@@ -1747,7 +1921,7 @@ private struct ModelUsageDetailRow: View {
                     .agentBarSecondaryText()
             }
 
-            AgentBarProgressBar(value: Double(model.totalTokens) / Double(maxTokens), tint: AgentBarStyle.green)
+            AgentBarProgressBar(value: Double(model.totalTokens) / Double(maxTokens), tint: AgentBarStyle.accent(colorScheme))
 
             HStack(spacing: 10) {
                 tokenPart(copy.input, model.inputTokens)
@@ -1767,6 +1941,7 @@ private struct ModelUsageDetailRow: View {
 }
 
 private struct AgentUsageDetailRow: View {
+    @Environment(\.colorScheme) private var colorScheme
     let agent: AgentUsageBreakdown
     let maxTokens: Int64
     let language: AppLanguage
@@ -1787,7 +1962,7 @@ private struct AgentUsageDetailRow: View {
                     .agentBarSecondaryText()
             }
 
-            AgentBarProgressBar(value: Double(agent.totalTokens) / Double(maxTokens), tint: AgentBarStyle.green)
+            AgentBarProgressBar(value: Double(agent.totalTokens) / Double(maxTokens), tint: AgentBarStyle.accent(colorScheme))
 
             HStack(spacing: 10) {
                 tokenPart(copy.input, agent.inputTokens)
@@ -1881,9 +2056,9 @@ private struct UsageBarChartView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredDay: DailyUsage?
 
-    private let inputColor = Color(red: 0.32, green: 0.60, blue: 0.95)
-    private let outputColor = Color(red: 0.95, green: 0.47, blue: 0.64)
-    private let cachedColor = AgentBarStyle.green
+    private let inputColor = Color(red: 0.32, green: 0.65, blue: 0.83)
+    private let outputColor = Color(red: 0.66, green: 0.49, blue: 0.86)
+    private var cachedColor: Color { AgentBarStyle.accent(colorScheme) }
     private let hoverCardWidth: CGFloat = 180
     private let hoverCardGap: CGFloat = 8
     private let barSpacing: CGFloat = 3
@@ -2236,6 +2411,7 @@ struct UsageTileTrend {
 }
 
 private struct UsageTileSparkline: View {
+    @Environment(\.colorScheme) private var colorScheme
     let trend: UsageTileTrend
 
     var body: some View {
@@ -2258,7 +2434,7 @@ private struct UsageTileSparkline: View {
                         LinearGradient(
                             colors: [
                                 Color(red: 0.30, green: 0.66, blue: 0.88),
-                                AgentBarStyle.green
+                                AgentBarStyle.accent(colorScheme)
                             ],
                             startPoint: .leading,
                             endPoint: .trailing
@@ -2304,6 +2480,7 @@ private struct UsageTileSparkline: View {
 }
 
 struct TopModelView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let modelUsage: ModelUsage?
     let language: AppLanguage
 
@@ -2314,7 +2491,7 @@ struct TopModelView: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "sparkline")
-                .foregroundStyle(AgentBarStyle.green)
+                .foregroundStyle(AgentBarStyle.accent(colorScheme))
             VStack(alignment: .leading, spacing: 3) {
                 Text(copy.topModel)
                     .font(.caption.weight(.semibold))
@@ -2501,23 +2678,15 @@ struct UsageHeatmapView: View {
     }
 
     private func color(for level: Int) -> Color {
-        if colorScheme == .dark {
-            switch level {
-            case 1: return Color(red: 0.05, green: 0.31, blue: 0.16)
-            case 2: return Color(red: 0.05, green: 0.48, blue: 0.24)
-            case 3: return Color(red: 0.12, green: 0.64, blue: 0.31)
-            case 4: return Color(red: 0.31, green: 0.81, blue: 0.44)
-            default: return Color(nsColor: .tertiaryLabelColor).opacity(0.34)
-            }
-        }
-
+        let intensity: Double
         switch level {
-        case 1: return Color(red: 0.61, green: 0.91, blue: 0.66)
-        case 2: return Color(red: 0.25, green: 0.77, blue: 0.39)
-        case 3: return Color(red: 0.19, green: 0.63, blue: 0.31)
-        case 4: return Color(red: 0.13, green: 0.43, blue: 0.22)
-        default: return Color(red: 0.78, green: 0.82, blue: 0.84)
+        case 1: intensity = 0.29
+        case 2: intensity = 0.49
+        case 3: intensity = 0.73
+        case 4: intensity = 1
+        default: return AgentBarStyle.track(colorScheme).opacity(0.65)
         }
+        return AgentBarStyle.accent(colorScheme).opacity(intensity)
     }
 
     private func displayModel(_ model: String?) -> String? {

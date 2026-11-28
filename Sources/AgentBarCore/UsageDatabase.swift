@@ -207,6 +207,50 @@ public final class UsageDatabase: @unchecked Sendable {
         }
     }
 
+    private struct ConversationSnapshot: Decodable {
+        let entries: [TokenEntry]
+    }
+
+    /// Rebuild only this provider's half-hour buckets from its independently replaceable session snapshots.
+    func replaceConversationSnapshots(source: String, updates: [ScanFileRecord]) throws -> Int {
+        guard !updates.isEmpty else { return 0 }
+
+        return try locked {
+            try executeUnlocked("BEGIN IMMEDIATE TRANSACTION;")
+            do {
+                for update in updates {
+                    try updateScanFileUnlocked(
+                        path: update.path,
+                        source: source,
+                        size: update.size,
+                        mtimeNS: update.mtimeNS,
+                        parserStateJSON: update.parserStateJSON,
+                        parsedAt: Date(timeIntervalSince1970: Double(update.lastParsedAt))
+                    )
+                }
+                let decoder = JSONDecoder()
+                var entries: [TokenEntry] = []
+                try queryUnlocked(
+                    "SELECT parser_state_json FROM scan_files WHERE source = ?;",
+                    bind: { try bindText(source, to: $0, at: 1) }
+                ) { statement in
+                    let state = Data(columnString(statement, 0).utf8)
+                    entries += try decoder.decode(ConversationSnapshot.self, from: state).entries
+                }
+                let buckets = try makeBuckets(entries: entries, pricingRows: pricingRowsUnlocked(), syncedAt: Date())
+                try deleteBucketsUnlocked(source: source)
+                for bucket in buckets {
+                    try upsertBucketUnlocked(bucket, strategy: .addDelta)
+                }
+                try executeUnlocked("COMMIT;")
+                return buckets.count
+            } catch {
+                try? executeUnlocked("ROLLBACK;")
+                throw error
+            }
+        }
+    }
+
     public func usageSummary(now: Date = Date(), settings: AppSettings = AppSettings()) throws -> UsageSummary {
         try locked {
             var calendar = Calendar(identifier: .gregorian)

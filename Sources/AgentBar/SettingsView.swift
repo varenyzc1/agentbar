@@ -20,180 +20,53 @@ struct SettingsView: View {
     private let panelModuleRowStride: CGFloat = 38
     private let panelModuleDragHysteresis: CGFloat = 0.65
 
+    static let initialSize = CGSize(width: 666, height: 446)
+    static let minimumSize = CGSize(width: 620, height: 410)
+
+    private enum Tab: String, CaseIterable, Identifiable {
+        case menuBar, modules, refresh, data
+
+        var id: Self { self }
+    }
+
+    @State private var tab: Tab = .menuBar
+    @State private var provider: AgentBarQuotaProvider = .antigravity
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                compactSection(copy.menuBar) {
-                    menuBarControls
-                }
+        VStack(spacing: 0) {
+            AgentBarSegmentedPicker(options: Tab.allCases, selection: $tab, usesGlass: true, title: tabTitle)
+                .frame(maxWidth: 520)
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 14)
 
-                compactSection(copy.panelModules) {
-                    panelModuleControls
-                }
-
-                compactSection(copy.claudeQuota) {
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack {
-                            Text(copy.claudeLocalCollection).font(.caption.weight(.medium)).agentBarSecondaryText()
-                            Text(model.claudeStatuslineInstalled ? (language == .simplifiedChinese ? "已启用" : "Enabled") : (language == .simplifiedChinese ? "未启用" : "Not enabled"))
-                                .font(.caption2).agentBarSecondaryText()
-                            Spacer()
-                            Button(model.claudeStatuslineInstalled ? (language == .simplifiedChinese ? "停用采集" : "Disable") : (language == .simplifiedChinese ? "启用采集" : "Enable")) {
-                                model.setClaudeLocalCollection(enabled: !model.claudeStatuslineInstalled)
-                            }
-                            .buttonStyle(AgentBarCommandButtonStyle())
-                            Button(language == .simplifiedChinese ? "网络补查" : "Query online") {
-                                Task { await model.queryClaudeQuotaOnline() }
-                            }
-                            .buttonStyle(AgentBarCommandButtonStyle())
-                            .disabled(model.isRefreshingClaudeQuota)
-                        }
-                        Text(copy.claudeLocalMode).font(.caption2).agentBarSecondaryText()
-                        if let message = model.claudeStatuslineSetupError {
-                            Text(copy.claudeMessage(message)).font(.caption2).foregroundStyle(AgentBarStyle.red)
-                        }
+            ScrollView {
+                tabContent
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        CompactVerticalScroller().allowsHitTesting(false)
                     }
-                }
-
-                compactSection(copy.claudeProxy) {
-                    claudeProxyControls
-                }
-
-                HStack(alignment: .top, spacing: 12) {
-                    compactSection(copy.refresh) {
-                        VStack(alignment: .leading, spacing: 9) {
-                            settingRow(copy.refresh, labelWidth: 58) {
-                                HStack(spacing: 6) {
-                                    TextField("", text: $refreshIntervalSeconds)
-                                        .textFieldStyle(AgentBarTextFieldStyle())
-                                        .multilineTextAlignment(.trailing)
-                                        .frame(width: 64)
-
-                                    Stepper("", value: refreshBinding, in: 30...(24 * 60 * 60), step: 30)
-                                        .labelsHidden()
-
-                                    Text(language == .simplifiedChinese ? "秒" : "sec")
-                                        .agentBarSecondaryText()
-                                }
-                            }
-
-                            settingRow(copy.login, labelWidth: 58) {
-                                Button {
-                                    launchAtLoginBinding.wrappedValue.toggle()
-                                } label: {
-                                    AgentBarSwitch(isOn: launchAtLoginBinding.wrappedValue)
-                                }
-                                .fixedSize()
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    compactSection(copy.budgets) {
-                        VStack(alignment: .leading, spacing: 9) {
-                            settingRow(copy.tokenBudget, labelWidth: 58) {
-                                HStack(spacing: 6) {
-                                    TextField("", text: $monthlyTokenBudget)
-                                        .textFieldStyle(AgentBarTextFieldStyle())
-                                        .frame(width: 98)
-                                    Text(copy.tokens)
-                                        .agentBarSecondaryText()
-                                }
-                            }
-
-                            settingRow(copy.cost, labelWidth: 58) {
-                                HStack(spacing: 6) {
-                                    TextField("", text: $monthlyCostBudget)
-                                        .textFieldStyle(AgentBarTextFieldStyle())
-                                        .frame(width: 98)
-                                    Text("USD")
-                                        .agentBarSecondaryText()
-                                }
-                            }
-                        }
-                    }
-                }
-
-                compactSection(copy.maintenance) {
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack(spacing: 10) {
-                            Button {
-                                saveSettingsFromFields()
-                            } label: {
-                                Label(copy.save, systemImage: "square.and.arrow.down")
-                            }
-                            .buttonStyle(AgentBarCommandButtonStyle())
-                            .keyboardShortcut("s", modifiers: [.command])
-
-                            Button {
-                                Task { await model.refresh(force: true) }
-                            } label: {
-                                Label(copy.scan, systemImage: "arrow.clockwise")
-                            }
-                            .buttonStyle(AgentBarCommandButtonStyle())
-                            .disabled(model.isRefreshing)
-                        }
-
-                        HStack(spacing: 10) {
-                            Button {
-                                model.recalculateCosts()
-                            } label: {
-                                Label(copy.recalculate, systemImage: "dollarsign.arrow.circlepath")
-                            }
-                            .buttonStyle(AgentBarCommandButtonStyle())
-
-                            Button {
-                                model.resetPricing()
-                            } label: {
-                                Label(copy.resetPricing, systemImage: "arrow.counterclockwise")
-                            }
-                            .buttonStyle(AgentBarCommandButtonStyle())
-                        }
-
-                        settingRow(copy.database, labelWidth: 58) {
-                            Text(databaseLocationText)
-                                .font(.caption2)
-                                .agentBarSecondaryText()
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .textSelection(.enabled)
-                        }
-                    }
-                }
-
-                compactSection(copy.updates) {
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack(spacing: 10) {
-                            Text(appVersionText)
-                                .font(.caption.weight(.medium))
-                                .agentBarSecondaryText()
-                                .textSelection(.enabled)
-
-                            Spacer(minLength: 0)
-
-                            Button {
-                                Task { await model.checkForUpdates() }
-                            } label: {
-                                Label(copy.check, systemImage: "arrow.down.circle")
-                            }
-                            .buttonStyle(AgentBarCommandButtonStyle())
-                            .disabled(model.updateState == .checking)
-
-                            updateActionButton
-                        }
-
-                        Text(updateStatusText)
-                            .font(.caption2)
-                            .foregroundStyle(updateStatusColor)
-                            .lineLimit(2)
-                    }
-                }
-
-                footer
             }
-            .padding(16)
+
+            if tab != .data, let error = model.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(AgentBarStyle.red)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+            }
+
+            languageFooter
         }
-        .agentBarPanelBackground()
+        .background {
+            AgentBarStyle.panelBackground(colorScheme).ignoresSafeArea()
+        }
+        .background(SettingsWindowChrome(color: NSColor(AgentBarStyle.panelBackground(colorScheme))))
+        .tint(AgentBarStyle.accent(colorScheme))
         .controlSize(.small)
         .onAppear(perform: loadFields)
         .task {
@@ -218,6 +91,210 @@ struct SettingsView: View {
         }
     }
 
+    private var languageFooter: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Text(copy.languageLabel)
+                    .font(.caption.weight(.medium))
+                    .agentBarSecondaryText()
+                    .accessibilityHidden(true)
+                AgentBarSegmentedPicker(options: AppLanguage.allCases, selection: languageBinding, title: copy.languageTitle)
+                    .frame(width: 150)
+                    .accessibilityLabel(copy.languageLabel)
+            }
+            .padding(.vertical, 9)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private var tabContent: some View {
+        switch tab {
+        case .menuBar:
+            menuBarControls
+        case .modules:
+            compactSection(copy.panelModules) { panelModuleControls }
+        case .refresh:
+            refreshControls
+        case .data:
+            dataControls
+        }
+    }
+
+    private func tabTitle(_ tab: Tab) -> String {
+        switch tab {
+        case .menuBar: return copy.menuBar
+        case .modules: return copy.panelModules
+        case .refresh: return copy.refresh
+        case .data: return copy.dataSettings
+        }
+    }
+
+    private var refreshControls: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            compactSection(copy.refresh) {
+                VStack(alignment: .leading, spacing: 9) {
+                    settingRow(copy.refresh, labelWidth: 58) {
+                        HStack(spacing: 6) {
+                            TextField("", text: $refreshIntervalSeconds)
+                                .textFieldStyle(AgentBarTextFieldStyle())
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 64)
+
+                            Stepper("", value: refreshBinding, in: 30...(24 * 60 * 60), step: 30)
+                                .labelsHidden()
+
+                            Text(language == .simplifiedChinese ? "秒" : "sec")
+                                .agentBarSecondaryText()
+                        }
+                    }
+
+                    settingRow(copy.login, labelWidth: 58) {
+                        Button {
+                            launchAtLoginBinding.wrappedValue.toggle()
+                        } label: {
+                            AgentBarSwitch(isOn: launchAtLoginBinding.wrappedValue)
+                        }
+                        .fixedSize()
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            compactSection(copy.claudeQuota) {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Text(copy.claudeLocalCollection).font(.caption.weight(.medium)).agentBarSecondaryText()
+                        Text(model.claudeStatuslineInstalled ? (language == .simplifiedChinese ? "已启用" : "Enabled") : (language == .simplifiedChinese ? "未启用" : "Not enabled"))
+                            .font(.caption2).agentBarSecondaryText()
+                        Spacer()
+                        Button(model.claudeStatuslineInstalled ? (language == .simplifiedChinese ? "停用采集" : "Disable") : (language == .simplifiedChinese ? "启用采集" : "Enable")) {
+                            model.setClaudeLocalCollection(enabled: !model.claudeStatuslineInstalled)
+                        }
+                        .buttonStyle(AgentBarCommandButtonStyle())
+                        Button(language == .simplifiedChinese ? "网络补查" : "Query online") {
+                            Task { await model.queryClaudeQuotaOnline() }
+                        }
+                        .buttonStyle(AgentBarCommandButtonStyle())
+                        .disabled(model.isRefreshingClaudeQuota)
+                    }
+                    Text(copy.claudeLocalMode).font(.caption2).agentBarSecondaryText()
+                    if let message = model.claudeStatuslineSetupError {
+                        Text(copy.claudeMessage(message)).font(.caption2).foregroundStyle(AgentBarStyle.red)
+                    }
+                }
+            }
+
+            compactSection(copy.claudeProxy) { claudeProxyControls }
+        }
+    }
+
+    private var dataControls: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            compactSection(copy.budgets) {
+                VStack(alignment: .leading, spacing: 9) {
+                    settingRow(copy.tokenBudget, labelWidth: 58) {
+                        HStack(spacing: 6) {
+                            TextField("", text: $monthlyTokenBudget)
+                                .textFieldStyle(AgentBarTextFieldStyle())
+                                .frame(width: 98)
+                            Text(copy.tokens)
+                                .agentBarSecondaryText()
+                        }
+                    }
+
+                    settingRow(copy.cost, labelWidth: 58) {
+                        HStack(spacing: 6) {
+                            TextField("", text: $monthlyCostBudget)
+                                .textFieldStyle(AgentBarTextFieldStyle())
+                                .frame(width: 98)
+                            Text("USD")
+                                .agentBarSecondaryText()
+                        }
+                    }
+                }
+            }
+
+            compactSection(copy.maintenance) {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(spacing: 10) {
+                        Button {
+                            saveSettingsFromFields()
+                        } label: {
+                            Label(copy.save, systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(AgentBarCommandButtonStyle())
+                        .keyboardShortcut("s", modifiers: [.command])
+
+                        Button {
+                            Task { await model.refresh(force: true) }
+                        } label: {
+                            Label(copy.scan, systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(AgentBarCommandButtonStyle())
+                        .disabled(model.isRefreshing)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            model.recalculateCosts()
+                        } label: {
+                            Label(copy.recalculate, systemImage: "dollarsign.arrow.circlepath")
+                        }
+                        .buttonStyle(AgentBarCommandButtonStyle())
+
+                        Button {
+                            model.resetPricing()
+                        } label: {
+                            Label(copy.resetPricing, systemImage: "arrow.counterclockwise")
+                        }
+                        .buttonStyle(AgentBarCommandButtonStyle())
+                    }
+
+                    settingRow(copy.database, labelWidth: 58) {
+                        Text(databaseLocationText)
+                            .font(.caption2)
+                            .agentBarSecondaryText()
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+
+            compactSection(copy.updates) {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(spacing: 10) {
+                        Text(appVersionText)
+                            .font(.caption.weight(.medium))
+                            .agentBarSecondaryText()
+                            .textSelection(.enabled)
+
+                        Spacer(minLength: 0)
+
+                        Button {
+                            Task { await model.checkForUpdates() }
+                        } label: {
+                            Label(copy.check, systemImage: "arrow.down.circle")
+                        }
+                        .buttonStyle(AgentBarCommandButtonStyle())
+                        .disabled(model.updateState == .checking)
+
+                        updateActionButton
+                    }
+
+                    Text(updateStatusText)
+                        .font(.caption2)
+                        .foregroundStyle(updateStatusColor)
+                        .lineLimit(2)
+                }
+            }
+            footer
+        }
+    }
+
     private var language: AppLanguage {
         model.settings.language
     }
@@ -232,6 +309,9 @@ struct SettingsView: View {
             set: { mode in
                 model.settings.codexMenuBarMode = mode
                 model.persistSettings()
+                if mode == .plan, model.settings.antigravityMenuBarQuotaItems.contains(where: \.isEnabled) {
+                    Task { await model.refreshAntigravityQuota() }
+                }
             }
         )
     }
@@ -276,7 +356,7 @@ struct SettingsView: View {
     private var updateStatusColor: Color {
         switch model.updateState {
         case .available:
-            return AgentBarStyle.green
+            return AgentBarStyle.accent(colorScheme)
         case .failed:
             return AgentBarStyle.red
         default:
@@ -429,88 +509,148 @@ struct SettingsView: View {
     }
 
     private var menuBarControls: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            settingRow(copy.display, labelWidth: 100) {
-                AgentBarSegmentedPicker(
-                    options: CodexMenuBarMode.allCases,
-                    selection: menuBarModeBinding,
-                    title: copy.menuModeTitle
-                )
-                .frame(width: 260, alignment: .leading)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Text(copy.menuBar)
+                    .font(.system(size: 12, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+
+                MenuBarLabelView(model: model)
+                    .font(.caption.monospacedDigit())
+                    .agentBarPrimaryText()
+                    .padding(.horizontal, 9)
+                    .frame(minHeight: 23)
+                    .agentBarGlass(in: Capsule())
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(copy.menuBarPreview)
+                    .accessibilityValue(model.menuBarTitle)
             }
+            .padding(.horizontal, 7)
 
-            if model.settings.codexMenuBarMode == .iconOnly {
-                settingRow(copy.metric, labelWidth: 100) {
-                    AgentBarSegmentedPicker(
-                        options: MenuBarMetric.allCases,
-                        selection: menuBarMetricBinding,
-                        title: copy.metricTitle
-                    )
-                    .frame(width: 260, alignment: .leading)
-                }
+            HStack(alignment: .top, spacing: 0) {
+                providerList
+                    .frame(width: 146)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .background(AgentBarStyle.selectedBackground(colorScheme).opacity(0.36))
+
+                Rectangle()
+                    .fill(AgentBarStyle.stroke(colorScheme).opacity(0.65))
+                    .frame(width: 1)
+                    .accessibilityHidden(true)
+
+                providerSettings
+                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: 238, alignment: .topLeading)
             }
-
-            if model.settings.codexMenuBarMode == .plan {
-                settingRow(copy.labels, labelWidth: 100) {
-                    Button {
-                        showQuotaLabelsBinding.wrappedValue.toggle()
-                    } label: {
-                        AgentBarCheckbox(isOn: showQuotaLabelsBinding.wrappedValue)
-                    }
-                    .fixedSize()
-                    .buttonStyle(.plain)
-                    Text(language == .simplifiedChinese ? "显示 Codex 5h / 7d" : "Show Codex 5h / 7d")
-                        .agentBarSecondaryText()
-                }
-
-                ForEach(CodexMenuBarQuotaItem.supportedKeys) { key in
-                    quotaMenuBarSettingRow(
-                        copy.quotaLabel(key), isEnabled: enabledBinding(for: key),
-                        basis: basisBinding(for: key), displayStyle: displayStyleBinding(for: key)
-                    )
-                }
-
-                ForEach(ClaudeMenuBarQuotaItem.supportedKeys) { key in
-                    quotaMenuBarSettingRow(
-                        copy.claudeQuotaLabel(key), isEnabled: claudeEnabledBinding(for: key),
-                        basis: claudeBasisBinding(for: key), displayStyle: claudeDisplayStyleBinding(for: key)
-                    )
-                }
-
-                quotaMenuBarSettingRow(
-                    copy.grokQuota, isEnabled: showGrokQuotaBinding,
-                    basis: grokQuotaBasisBinding, displayStyle: grokDisplayStyleBinding
-                )
-
-                settingRow(copy.usage, labelWidth: 100) {
-                    Button {
-                        showLocalUsageBinding.wrappedValue.toggle()
-                    } label: {
-                        AgentBarCheckbox(isOn: showLocalUsageBinding.wrappedValue)
-                    }
-                    .fixedSize()
-                    .buttonStyle(.plain)
-
-                    AgentBarSegmentedPicker(
-                        options: MenuBarMetric.allCases,
-                        selection: menuBarMetricBinding,
-                        title: copy.metricTitle
-                    )
-                    .frame(width: 260, alignment: .leading)
-                    .disabled(!showLocalUsageBinding.wrappedValue)
-                }
-
-                settingRow(copy.languageLabel, labelWidth: 100) {
-                    AgentBarSegmentedPicker(
-                        options: AppLanguage.allCases,
-                        selection: languageBinding,
-                        title: copy.languageTitle
-                    )
-                    .frame(width: 154, alignment: .leading)
-                }
+            .fixedSize(horizontal: false, vertical: true)
+            .background(AgentBarStyle.cardBackground(colorScheme).opacity(0.9))
+            .clipShape(RoundedRectangle(cornerRadius: 13))
+            .overlay {
+                RoundedRectangle(cornerRadius: 13)
+                    .strokeBorder(AgentBarStyle.stroke(colorScheme).opacity(0.7))
+                    .allowsHitTesting(false)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .agentBarPrimaryText()
+    }
+
+    private var providerList: some View {
+        VStack(spacing: 3) {
+            ForEach(AgentBarQuotaProvider.allCases) { item in
+                Button {
+                    provider = item
+                } label: {
+                    Label {
+                        Text(item.rawValue)
+                    } icon: {
+                        QuotaProviderLogo(provider: item)
+                    }
+                    .font(.system(size: 12, weight: item == provider ? .semibold : .medium))
+                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                    .padding(.horizontal, 9)
+                    .foregroundStyle(AgentBarStyle.primaryText(colorScheme))
+                    .background(item == provider ? AgentBarStyle.selectedBackground(colorScheme) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(item == provider ? .isSelected : [])
+            }
+        }
+        .padding(7)
+    }
+
+    private var providerSettings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ZStack(alignment: .leading) {
+                Text(provider.rawValue)
+                    .font(.system(size: 16, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                AgentBarSegmentedPicker(options: CodexMenuBarMode.allCases, selection: menuBarModeBinding, title: copy.menuModeTitle)
+                    .frame(width: 210)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel(copy.display)
+            }
+
+            switch model.settings.codexMenuBarMode {
+            case .plan:
+                providerQuotaSettings
+                if provider == .codex {
+                    settingRow(copy.labels, labelWidth: 62) {
+                        Button { showQuotaLabelsBinding.wrappedValue.toggle() } label: {
+                            AgentBarCheckbox(isOn: showQuotaLabelsBinding.wrappedValue)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(copy.codexWindowLabels)
+                        Text(copy.codexWindowLabels)
+                            .font(.caption)
+                            .agentBarSecondaryText()
+                    }
+                }
+                settingRow(copy.usage, labelWidth: 62) {
+                    Button { showLocalUsageBinding.wrappedValue.toggle() } label: {
+                        AgentBarCheckbox(isOn: showLocalUsageBinding.wrappedValue)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(copy.usage)
+                    usageMetricControl.disabled(!showLocalUsageBinding.wrappedValue)
+                }
+            case .iconOnly:
+                settingRow(copy.metric, labelWidth: 62) { usageMetricControl }
+            case .alerts:
+                EmptyView()
+            }
+        }
+    }
+
+    private var usageMetricControl: some View {
+        AgentBarSegmentedPicker(options: MenuBarMetric.allCases, selection: menuBarMetricBinding, title: copy.metricTitle)
+            .frame(maxWidth: 260)
+            .accessibilityLabel(copy.metric)
+    }
+
+    @ViewBuilder
+    private var providerQuotaSettings: some View {
+        switch provider {
+        case .codex:
+            ForEach(CodexMenuBarQuotaItem.supportedKeys) { key in
+                quotaMenuBarSettingRow(key.label, isEnabled: enabledBinding(for: key),
+                    basis: basisBinding(for: key), displayStyle: displayStyleBinding(for: key))
+            }
+        case .claude:
+            ForEach(ClaudeMenuBarQuotaItem.supportedKeys) { key in
+                quotaMenuBarSettingRow(key.label, isEnabled: claudeEnabledBinding(for: key),
+                    basis: claudeBasisBinding(for: key), displayStyle: claudeDisplayStyleBinding(for: key))
+            }
+        case .antigravity:
+            ForEach(AntigravityQuotaWindow.allCases) { window in
+                quotaMenuBarSettingRow(window.rawValue, isEnabled: antigravityBinding(for: window, \.isEnabled),
+                    basis: antigravityBinding(for: window, \.basis), displayStyle: antigravityBinding(for: window, \.displayStyle))
+                    .help(copy.antigravityQuotaSelectionHelp)
+            }
+        case .grok:
+            quotaMenuBarSettingRow(copy.remainingQuota, isEnabled: showGrokQuotaBinding,
+                basis: grokQuotaBasisBinding, displayStyle: grokDisplayStyleBinding)
+        }
     }
 
     private var panelModuleControls: some View {
@@ -525,7 +665,7 @@ struct SettingsView: View {
         _ title: String, isEnabled: Binding<Bool>, basis: Binding<CodexQuotaPercentBasis>,
         displayStyle: Binding<MenuBarQuotaDisplayStyle>
     ) -> some View {
-        settingRow(title, labelWidth: 100) {
+        settingRow(title, labelWidth: 62) {
             Button { isEnabled.wrappedValue.toggle() } label: {
                 AgentBarCheckbox(isOn: isEnabled.wrappedValue)
             }
@@ -535,13 +675,13 @@ struct SettingsView: View {
             AgentBarSegmentedPicker(
                 options: CodexQuotaPercentBasis.allCases, selection: basis, title: copy.quotaBasisTitle
             )
-            .frame(width: 154)
+            .frame(maxWidth: 139)
             .disabled(!isEnabled.wrappedValue)
             .accessibilityLabel(title + " · " + copy.quotaBasisTitle(basis.wrappedValue))
             AgentBarSegmentedPicker(
                 options: MenuBarQuotaDisplayStyle.allCases, selection: displayStyle, title: copy.quotaDisplayStyleTitle
             )
-            .frame(width: 144)
+            .frame(maxWidth: 139)
             .disabled(!isEnabled.wrappedValue)
             .help(copy.quotaDisplayStyleHelp)
             .accessibilityLabel(title + " · " + copy.quotaDisplayStyleTitle(displayStyle.wrappedValue))
@@ -837,6 +977,28 @@ struct SettingsView: View {
         Binding(
             get: { claudeQuotaItem(for: key).displayStyle },
             set: { style in updateClaudeQuotaItem(for: key) { $0.displayStyle = style } }
+        )
+    }
+
+    private func antigravityBinding<Value>(
+        for window: AntigravityQuotaWindow, _ field: WritableKeyPath<AntigravityMenuBarQuotaItem, Value>
+    ) -> Binding<Value> {
+        Binding(
+            get: {
+                let item = model.settings.antigravityMenuBarQuotaItems.first { $0.key == window }
+                return (item ?? AntigravityMenuBarQuotaItem(key: window))[keyPath: field]
+            },
+            set: { value in
+                var items = AntigravityMenuBarQuotaItem.normalized(model.settings.antigravityMenuBarQuotaItems)
+                guard let index = items.firstIndex(where: { $0.key == window }) else { return }
+                let wasEnabled = items[index].isEnabled
+                items[index][keyPath: field] = value
+                model.settings.antigravityMenuBarQuotaItems = items
+                model.persistSettings()
+                if !wasEnabled, items[index].isEnabled {
+                    Task { await model.refreshAntigravityQuota(force: true) }
+                }
+            }
         )
     }
 

@@ -35,6 +35,12 @@ enum GrokQuotaCardState: Equatable {
     case error(String)
 }
 
+enum AntigravityQuotaCardState: Equatable {
+    case loading
+    case ready(AntigravityQuotaSnapshot, isStale: Bool)
+    case unavailable
+}
+
 enum ClaudeQuotaCardState: Equatable {
     case loading
     case waitingForLocal
@@ -65,6 +71,7 @@ final class AgentBarModel: ObservableObject {
     @Published var resetCreditsRefreshFailure: String?
     @Published var grokQuotaState: GrokQuotaCardState = .loading
     @Published var grokQuotaRefreshFailure: String?
+    @Published private(set) var antigravityQuotaState: AntigravityQuotaCardState = .loading
     @Published var claudeQuotaState: ClaudeQuotaCardState = .loading
     @Published var claudeQuotaRefreshFailure: String?
     @Published var isRefreshingClaudeQuota = false
@@ -81,6 +88,10 @@ final class AgentBarModel: ObservableObject {
     private let grokAuthLoader: GrokAuthLoader
     private let grokQuotaClient: GrokQuotaClient
     private let grokQuotaCacheStore: GrokQuotaCacheStore
+    private let fetchAntigravityQuota: @Sendable () async throws -> AntigravityQuotaSnapshot
+    private let antigravityQuotaCacheStore: AntigravityQuotaCacheStore
+    private var lastAntigravityAttempt: Date?
+    private var isRefreshingAntigravityQuota = false
     private let claudeAuthLoader: ClaudeAuthLoader
     private let claudeQuotaClient: ClaudeQuotaClient
     private let claudeEgressIPClient: ClaudeEgressIPClient
@@ -119,6 +130,10 @@ final class AgentBarModel: ObservableObject {
         grokAuthLoader: GrokAuthLoader = GrokAuthLoader(),
         grokQuotaClient: GrokQuotaClient = GrokQuotaClient(),
         grokQuotaCacheStore: GrokQuotaCacheStore = GrokQuotaCacheStore(),
+        fetchAntigravityQuota: @escaping @Sendable () async throws -> AntigravityQuotaSnapshot = {
+            try await AntigravityQuotaClient().fetch()
+        },
+        antigravityQuotaCacheStore: AntigravityQuotaCacheStore = AntigravityQuotaCacheStore(),
         claudeAuthLoader: ClaudeAuthLoader = ClaudeAuthLoader(),
         claudeQuotaClient: ClaudeQuotaClient = ClaudeQuotaClient(),
         claudeEgressIPClient: ClaudeEgressIPClient = ClaudeEgressIPClient(),
@@ -137,6 +152,8 @@ final class AgentBarModel: ObservableObject {
         self.grokAuthLoader = grokAuthLoader
         self.grokQuotaClient = grokQuotaClient
         self.grokQuotaCacheStore = grokQuotaCacheStore
+        self.fetchAntigravityQuota = fetchAntigravityQuota
+        self.antigravityQuotaCacheStore = antigravityQuotaCacheStore
         self.claudeAuthLoader = claudeAuthLoader
         self.claudeQuotaClient = claudeQuotaClient
         self.claudeEgressIPClient = claudeEgressIPClient
@@ -163,6 +180,9 @@ final class AgentBarModel: ObservableObject {
         loadCachedCodexQuota()
         loadCachedResetCredits()
         loadCachedGrokQuota()
+        if let snapshot = try? antigravityQuotaCacheStore.load() {
+            antigravityQuotaState = .ready(snapshot, isStale: true)
+        }
         claudeStatuslineInstalled = ClaudeStatuslineInstaller(store: claudeStatuslineStore).isInstalled
         if startsBackgroundTasks {
             scheduleRefresh()
@@ -221,6 +241,7 @@ final class AgentBarModel: ObservableObject {
         if scansLocalUsage {
             await refreshLocalUsage(currentDate: currentDate)
         }
+        async let antigravity: Void = refreshAntigravityQuota(force: force || !honorsCodexRefreshInterval)
         await refreshCodexQuota(
             force: force,
             currentDate: currentDate,
@@ -233,6 +254,7 @@ final class AgentBarModel: ObservableObject {
         )
         await refreshClaudeQuotaLocally()
         await refreshResetCredits(updatesStatus: false)
+        await antigravity
         isRefreshing = false
     }
 
@@ -413,6 +435,38 @@ final class AgentBarModel: ObservableObject {
                 throw GrokQuotaClientError.authRefresh(message)
             default:
                 throw GrokQuotaClientError.tokenExpired
+            }
+        }
+    }
+
+    private var showsAntigravityInMenuBar: Bool {
+        settings.codexMenuBarMode == .plan && settings.antigravityMenuBarQuotaItems.contains(where: \.isEnabled)
+    }
+
+    func refreshAntigravityQuota(force: Bool = false) async {
+        guard !isRefreshingAntigravityQuota,
+              showsAntigravityInMenuBar || settings.visiblePanelModules.contains(.antigravityQuota) else { return }
+        let currentDate = now()
+        if !force, let lastAntigravityAttempt,
+           currentDate.timeIntervalSince(lastAntigravityAttempt) < TimeInterval(settings.sanitized.codexRefreshIntervalSeconds) {
+            return
+        }
+
+        isRefreshingAntigravityQuota = true
+        defer { isRefreshingAntigravityQuota = false }
+        lastAntigravityAttempt = currentDate
+        do {
+            let snapshot = try await fetchAntigravityQuota()
+            try Task.checkCancellation()
+            antigravityQuotaState = .ready(snapshot, isStale: false)
+            try? antigravityQuotaCacheStore.save(snapshot)
+        } catch is CancellationError {
+            lastAntigravityAttempt = nil
+        } catch {
+            if case let .ready(snapshot, _) = antigravityQuotaState {
+                antigravityQuotaState = .ready(snapshot, isStale: true)
+            } else {
+                antigravityQuotaState = .unavailable
             }
         }
     }
@@ -828,6 +882,11 @@ final class AgentBarModel: ObservableObject {
                case let .ready(snapshot, _) = grokQuotaState {
                 groups.append([grokMenuBarPart(snapshot: snapshot)])
             }
+            if showsAntigravityInMenuBar, case let .ready(snapshot, _) = antigravityQuotaState {
+                groups.append(MenuBarQuotaPresentation.antigravityTitles(
+                    items: settings.antigravityMenuBarQuotaItems, snapshot: snapshot, now: now()
+                ))
+            }
             if settings.codexMenuBarShowsLocalUsage {
                 groups.append([labeledLocalUsageMenuBarTitle])
             }
@@ -856,6 +915,9 @@ final class AgentBarModel: ObservableObject {
             if let failure = claudeQuotaRefreshFailure { lines.append(copy.claudeMessage(failure)) }
         } else if case let .error(message) = claudeQuotaState {
             lines.append("Claude: \(copy.claudeMessage(message))")
+        }
+        if showsAntigravityInMenuBar {
+            lines.append(contentsOf: antigravityTooltipLines(now: currentDate, copy: copy))
         }
         lines.append(contentsOf: [
             "\(copy.today)    \(AgentBarFormatters.compactTokens(usageSummary.today.totalTokens)) tokens · \(AgentBarFormatters.usd(usageSummary.today.costUSD)) · \(todayModel)",
@@ -1031,6 +1093,23 @@ final class AgentBarModel: ObservableObject {
             return ["Grok: \(message)"]
         case .loading:
             return [settings.language == .simplifiedChinese ? "Grok: 正在刷新额度" : "Grok: Refreshing quota"]
+        }
+    }
+
+    private func antigravityTooltipLines(now: Date, copy: AgentBarCopy) -> [String] {
+        guard case let .ready(snapshot, isStale) = antigravityQuotaState else { return [] }
+        return settings.antigravityMenuBarQuotaItems.compactMap { item in
+            guard item.isEnabled, let reading = snapshot.mostConstrainedBucket(for: item.key, now: now) else { return nil }
+            let percent = AgentBarFormatters.percent(item.percent(remainingFraction: reading.remainingFraction))
+            var parts = [
+                "Antigravity \(item.key.rawValue) · \(reading.group.name)",
+                "\(copy.quotaBasisTitle(item.basis)) \(percent)"
+            ]
+            if let reset = reading.bucket.resetsAt {
+                parts.append(AgentBarFormatters.relativeReset(from: now, to: reset, language: settings.language))
+            }
+            if isStale { parts.append(copy.stale) }
+            return parts.joined(separator: " · ")
         }
     }
 

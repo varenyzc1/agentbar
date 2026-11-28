@@ -14,6 +14,9 @@ struct AgentBarCopy {
     var metric: String { text("Metric", "指标") }
     var labels: String { text("Labels", "标签") }
     var grokQuota: String { text("Grok quota", "Grok 额度") }
+    var antigravityQuotaSelectionHelp: String {
+        text("Each window shows the model group with the lowest remaining quota.", "每个窗口显示剩余额度最低的模型组。")
+    }
     var claudeQuota: String { text("Claude quota", "Claude 额度") }
     var refreshClaudeQuota: String { text("Query Claude quota online", "网络补查 Claude 额度") }
     var waitingForClaudeLocal: String { text("Waiting for local quota data. Use Claude Code to update it.", "等待本地额度数据，使用 Claude Code 后自动更新。") }
@@ -28,7 +31,7 @@ struct AgentBarCopy {
     var claudeOutboundIP: String { text("Outbound IP", "出口 IP") }
     var claudeIPCheckHint: String { text("Checks api.anthropic.com using the proxy selected above", "使用上方代理检测 api.anthropic.com") }
     var showGrokQuotaInMenuBar: String { text("Show Grok quota in the menu bar", "在菜单栏显示 Grok 额度") }
-    var panelModules: String { text("Modules", "模块") }
+    var panelModules: String { text("Panel modules", "面板模块") }
     var moveUp: String { text("Move up", "上移") }
     var moveDown: String { text("Move down", "下移") }
     var dragToReorder: String { text("Drag to reorder", "拖动排序") }
@@ -75,6 +78,21 @@ struct AgentBarCopy {
     var all: String { text("All", "全部") }
     var topModel: String { text("Top Model", "主要模型") }
     var noLocalUsageYet: String { text("No local usage yet", "暂无本地使用记录") }
+    var remainingQuota: String { text("Remaining quota", "剩余额度") }
+    var monthlyQuotaLabel: String { text("Monthly", "每月") }
+    var quotaUnavailable: String { text("Unavailable", "暂无数据") }
+    var showQuotaDetails: String { text("Show quota details", "显示额度详情") }
+    var hideQuotaDetails: String { text("Hide quota details", "隐藏额度详情") }
+    var usageDetails: String { text("Usage details", "用量明细") }
+    var recentUsage: String { text("Usage over the last 7 days", "近 7 天用量") }
+    var menuBarPreview: String { text("Menu bar preview", "菜单栏预览") }
+    var codexWindowLabels: String { text("Show Codex 5h / 7d", "显示 Codex 5h / 7d") }
+    var dataSettings: String { text("Data", "数据") }
+
+    func usageOverviewTitle(_ range: UsagePanelRange) -> String {
+        range == .today ? text("Today's usage", "今日用量") : text("Usage in range", "区间用量")
+    }
+
     var noVisibleModules: String { text("No visible modules", "未显示模块") }
     var days365: String { text("365 Days", "365 天") }
     var less: String { text("Less", "少") }
@@ -167,6 +185,8 @@ struct AgentBarCopy {
             return claudeQuota
         case .grokQuota:
             return text("Grok quota", "Grok 额度")
+        case .antigravityQuota:
+            return text("Antigravity quota", "Antigravity 额度")
         case .heatmap:
             return text("365 day heatmap", "365 天热力图")
         }

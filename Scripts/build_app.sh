@@ -28,6 +28,7 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BUILD_DIR/$APP_NAME" "$MACOS_DIR/$APP_NAME"
 cp "$BUILD_DIR/AgentBarStatusline" "$MACOS_DIR/AgentBarStatusline"
 cp "$ROOT_DIR/Sources/AgentBar/Resources/AgentBar.icns" "$RESOURCES_DIR/AgentBar.icns"
+cp -R "$ROOT_DIR/Sources/AgentBar/ProviderIcons" "$RESOURCES_DIR/ProviderIcons"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

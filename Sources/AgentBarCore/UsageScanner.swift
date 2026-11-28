@@ -21,6 +21,7 @@ public final class UsageScanner: @unchecked Sendable {
     private let parsers: [ProviderParser]
     private let fileManager: FileManager
     private let logger: UsageScannerLogger
+    private let scanLock = NSLock()
 
     public init(
         database: UsageDatabase,
@@ -33,13 +34,17 @@ public final class UsageScanner: @unchecked Sendable {
             ClaudeCodeParser(),
             CodexSessionParser(),
             GeminiCLIParser(),
-            GrokBuildParser()
+            GrokBuildParser(),
+            AntigravityUsageParser()
         ]
         self.fileManager = fileManager
         self.logger = logger ?? UsageScannerLogger.defaultLogger()
     }
 
     public func scan() throws -> UsageScanResult {
+        scanLock.lock()
+        defer { scanLock.unlock() }
+
         _ = try database.prepareForScan(
             cacheVersion: Self.scanCacheVersion,
             sourceIDs: parsers.map(\.sourceID)
@@ -51,6 +56,10 @@ public final class UsageScanner: @unchecked Sendable {
         var cacheUpdates: [(path: String, source: String, size: Int64, mtimeNS: Int64, parserStateJSON: String)] = []
 
         for parser in parsers {
+            if let antigravity = parser as? AntigravityUsageParser {
+                try scanAntigravity(antigravity, result: &result)
+                continue
+            }
             for fileURL in candidateFiles(for: parser) {
                 do {
                     let attrs = try fileManager.attributesOfItem(atPath: fileURL.path)
@@ -105,6 +114,78 @@ public final class UsageScanner: @unchecked Sendable {
         }
 
         return result
+    }
+
+    private func scanAntigravity(_ parser: AntigravityUsageParser, result: inout UsageScanResult) throws {
+        var conversations: [String: (url: URL, revision: ConversationRevision)] = [:]
+        for url in candidateFiles(for: parser) {
+            guard let revision = try? conversationRevision(at: url) else { continue }
+            let id = url.deletingPathExtension().lastPathComponent.lowercased()
+            if let prior = conversations[id] {
+                let priorTime = max(prior.revision.main.mtimeNS, prior.revision.wal?.mtimeNS ?? 0)
+                let candidateTime = max(revision.main.mtimeNS, revision.wal?.mtimeNS ?? 0)
+                guard candidateTime > priorTime else { continue }
+            }
+            conversations[id] = (url, revision)
+        }
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var updates: [ScanFileRecord] = []
+        for (id, file) in conversations {
+            let key = "\(parser.sourceID):\(id)"
+            do {
+                let revision = try encoder.encode(file.revision).base64EncodedString()
+                let header = #"{"revision":"\#(revision)","entries":"#
+                let cached = try database.scanFile(path: key)
+                if cached?.parserStateJSON.hasPrefix(header) == true {
+                    result.skippedFiles += 1
+                    continue
+                }
+                let entries = try parser.parseFile(at: file.url, fromOffset: nil)
+                // A WAL or main-file change between opening and completing the snapshot requires another scan.
+                guard try conversationRevision(at: file.url) == file.revision else { continue }
+                let snapshot = String(decoding: try encoder.encode(entries), as: UTF8.self)
+                result.scannedFiles += 1
+                result.parsedEntries += entries.count
+                updates.append(ScanFileRecord(
+                    path: key,
+                    source: parser.sourceID,
+                    size: file.revision.main.size,
+                    mtimeNS: file.revision.main.mtimeNS,
+                    parserStateJSON: header + snapshot + "}",
+                    lastParsedAt: Int64(Date().timeIntervalSince1970)
+                ))
+            } catch {
+                logger.log("Failed to scan an Antigravity conversation: \(error.localizedDescription)")
+            }
+        }
+        result.writtenBuckets += try database.replaceConversationSnapshots(source: parser.sourceID, updates: updates)
+    }
+
+    private struct FileRevision: Codable, Equatable {
+        let size: Int64
+        let mtimeNS: Int64
+        let inode: UInt64?
+    }
+
+    private struct ConversationRevision: Codable, Equatable {
+        let path: String
+        let main: FileRevision
+        let wal: FileRevision?
+    }
+
+    private func conversationRevision(at url: URL) throws -> ConversationRevision {
+        func revision(at path: String) throws -> FileRevision {
+            let attributes = try fileManager.attributesOfItem(atPath: path)
+            let modifiedAt = attributes[.modificationDate] as? Date ?? .distantPast
+            return FileRevision(
+                size: (attributes[.size] as? NSNumber)?.int64Value ?? 0,
+                mtimeNS: Int64(modifiedAt.timeIntervalSince1970 * 1_000_000_000),
+                inode: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
+            )
+        }
+        return ConversationRevision(path: url.path, main: try revision(at: url.path), wal: try? revision(at: url.path + "-wal"))
     }
 
     private func candidateFiles(for parser: ProviderParser) -> [URL] {

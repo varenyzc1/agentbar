@@ -17,7 +17,10 @@ struct AgentBarApp: App {
 
         Settings {
             SettingsView(model: model)
-                .frame(width: 560, height: 420)
+                .frame(
+                    minWidth: SettingsView.minimumSize.width, idealWidth: SettingsView.initialSize.width,
+                    minHeight: SettingsView.minimumSize.height, idealHeight: SettingsView.initialSize.height
+                )
         }
     }
 }

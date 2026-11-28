@@ -87,6 +87,8 @@ private struct Fixture {
             resetCreditsCacheStore: .init(fileURL: home.appendingPathComponent("reset-cache.json")),
             grokAuthLoader: .init(environment: { [:] }, homeDirectory: { home }),
             grokQuotaCacheStore: .init(fileURL: home.appendingPathComponent("grok-cache.json")),
+            fetchAntigravityQuota: { throw AntigravityQuotaError.notConfigured },
+            antigravityQuotaCacheStore: .init(fileURL: home.appendingPathComponent("antigravity-quota.json")),
             claudeAuthLoader: .init(environment: { [:] }, homeDirectory: home, readKeychain: { _, _ in
                 reads.increment()
                 return Data(#"{"claudeAiOauth":{"accessToken":"test-token","scopes":["user:profile"]}}"#.utf8)

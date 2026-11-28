@@ -22,7 +22,8 @@ let package = Package(
         .executableTarget(
             name: "AgentBar",
             dependencies: ["AgentBarCore"],
-            exclude: ["Resources"]
+            exclude: ["Resources"],
+            resources: [.copy("ProviderIcons")]
         ),
         .testTarget(
             name: "AgentBarCoreTests",

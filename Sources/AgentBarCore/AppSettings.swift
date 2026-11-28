@@ -85,11 +85,15 @@ public enum PanelModule: String, Codable, CaseIterable, Identifiable, Sendable {
     case codexQuota
     case claudeQuota
     case grokQuota
+    case antigravityQuota
     case heatmap
 
     public var id: String { rawValue }
 
-    public static let defaults: [PanelModule] = allCases
+    public static let defaults: [PanelModule] = [
+        .summary, .codexQuota, .claudeQuota, .antigravityQuota, .grokQuota,
+        .details, .trend, .yearlyTrend, .heatmap
+    ]
 
     public static func normalized(_ modules: [PanelModule]) -> [PanelModule] {
         var seen = Set<PanelModule>()
@@ -194,6 +198,45 @@ public struct ClaudeMenuBarQuotaItem: Codable, Equatable, Identifiable, Sendable
     }
 }
 
+public struct AntigravityMenuBarQuotaItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: AntigravityQuotaWindow { key }
+    public var key: AntigravityQuotaWindow
+    public var basis: CodexQuotaPercentBasis
+    public var isEnabled: Bool
+    public var displayStyle: MenuBarQuotaDisplayStyle
+
+    public init(
+        key: AntigravityQuotaWindow,
+        basis: CodexQuotaPercentBasis = .remaining,
+        isEnabled: Bool = false,
+        displayStyle: MenuBarQuotaDisplayStyle = .detailed
+    ) {
+        self.key = key
+        self.basis = basis
+        self.isEnabled = isEnabled
+        self.displayStyle = displayStyle
+    }
+
+    enum CodingKeys: String, CodingKey { case key, basis, isEnabled, displayStyle }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            key: try container.decode(AntigravityQuotaWindow.self, forKey: .key),
+            basis: try container.decodeIfPresent(CodexQuotaPercentBasis.self, forKey: .basis) ?? .remaining,
+            isEnabled: try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false,
+            displayStyle: try container.decodeIfPresent(MenuBarQuotaDisplayStyle.self, forKey: .displayStyle) ?? .detailed
+        )
+    }
+
+    public static let defaults = AntigravityQuotaWindow.allCases.map { AntigravityMenuBarQuotaItem(key: $0) }
+
+    public static func normalized(_ items: [AntigravityMenuBarQuotaItem]) -> [AntigravityMenuBarQuotaItem] {
+        let byKey = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
+        return defaults.map { byKey[$0.key] ?? $0 }
+    }
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
     public var menuBarMetric: MenuBarMetric
     public var codexMenuBarMode: CodexMenuBarMode
@@ -203,6 +246,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var grokQuotaPercentBasis: CodexQuotaPercentBasis
     public var grokMenuBarShowsQuota: Bool
     public var grokMenuBarDisplayStyle: MenuBarQuotaDisplayStyle
+    public var antigravityMenuBarQuotaItems: [AntigravityMenuBarQuotaItem]
     public var claudeQuotaPercentBasis: CodexQuotaPercentBasis
     public var claudeMenuBarQuotaItems: [ClaudeMenuBarQuotaItem]
     public var claudeProxy: NetworkProxySettings
@@ -231,11 +275,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         grokQuotaPercentBasis: CodexQuotaPercentBasis = .used,
         grokMenuBarShowsQuota: Bool = false,
         grokMenuBarDisplayStyle: MenuBarQuotaDisplayStyle = .detailed,
+        antigravityMenuBarQuotaItems: [AntigravityMenuBarQuotaItem] = AntigravityMenuBarQuotaItem.defaults,
         claudeQuotaPercentBasis: CodexQuotaPercentBasis = .used,
         claudeMenuBarQuotaItems: [ClaudeMenuBarQuotaItem] = ClaudeMenuBarQuotaItem.defaults,
         claudeProxy: NetworkProxySettings = .init(),
         visiblePanelModules: [PanelModule] = PanelModule.defaults,
-        panelModuleLayoutVersion: Int = 2,
+        panelModuleLayoutVersion: Int = 4,
         refreshIntervalMinutes: Int = 30,
         codexRefreshIntervalSeconds: Int = 300,
         monthlyTokenBudget: Int? = nil,
@@ -258,6 +303,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.grokQuotaPercentBasis = grokQuotaPercentBasis
         self.grokMenuBarShowsQuota = grokMenuBarShowsQuota
         self.grokMenuBarDisplayStyle = grokMenuBarDisplayStyle
+        self.antigravityMenuBarQuotaItems = AntigravityMenuBarQuotaItem.normalized(antigravityMenuBarQuotaItems)
         self.claudeQuotaPercentBasis = claudeQuotaPercentBasis
         self.claudeMenuBarQuotaItems = ClaudeMenuBarQuotaItem.normalized(claudeMenuBarQuotaItems)
         self.claudeProxy = claudeProxy
@@ -287,9 +333,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         copy.refreshIntervalMinutes = max(5, min(copy.refreshIntervalMinutes, 24 * 60))
         copy.codexRefreshIntervalSeconds = max(30, min(copy.codexRefreshIntervalSeconds, 24 * 60 * 60))
         copy.codexMenuBarQuotaItems = CodexMenuBarQuotaItem.normalized(copy.codexMenuBarQuotaItems)
+        copy.antigravityMenuBarQuotaItems = AntigravityMenuBarQuotaItem.normalized(copy.antigravityMenuBarQuotaItems)
         copy.claudeMenuBarQuotaItems = ClaudeMenuBarQuotaItem.normalized(copy.claudeMenuBarQuotaItems)
         copy.visiblePanelModules = PanelModule.normalized(copy.visiblePanelModules)
-        copy.panelModuleLayoutVersion = max(2, copy.panelModuleLayoutVersion)
+        copy.panelModuleLayoutVersion = max(4, copy.panelModuleLayoutVersion)
         copy.projectIDs = copy.projectIDs.cleanedIdentifiers()
         copy.apiKeyIDs = copy.apiKeyIDs.cleanedIdentifiers()
         copy.modelIDs = copy.modelIDs.cleanedIdentifiers()
@@ -314,6 +361,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case grokQuotaPercentBasis
         case grokMenuBarShowsQuota
         case grokMenuBarDisplayStyle
+        case antigravityMenuBarQuotaItems
         case claudeQuotaPercentBasis
         case claudeMenuBarQuotaItems
         case claudeProxy
@@ -361,6 +409,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
            let index = visiblePanelModules.firstIndex(of: .codexQuota) ?? visiblePanelModules.firstIndex(of: .grokQuota) {
             visiblePanelModules.insert(.claudeQuota, at: index + 1)
         }
+        if storedLayoutVersion < 3, !visiblePanelModules.contains(.antigravityQuota),
+           let index = visiblePanelModules.lastIndex(where: { [.codexQuota, .claudeQuota, .grokQuota].contains($0) }) {
+            visiblePanelModules.insert(.antigravityQuota, at: index + 1)
+        }
+        if storedLayoutVersion < 4, PanelModule.normalized(visiblePanelModules) == PanelModule.allCases {
+            visiblePanelModules = PanelModule.defaults
+        }
         self.init(
             menuBarMetric: try container.decodeIfPresent(MenuBarMetric.self, forKey: .menuBarMetric) ?? .usedTokens,
             codexMenuBarMode: try container.decodeIfPresent(CodexMenuBarMode.self, forKey: .codexMenuBarMode) ?? .plan,
@@ -370,11 +425,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
             grokQuotaPercentBasis: try container.decodeIfPresent(CodexQuotaPercentBasis.self, forKey: .grokQuotaPercentBasis) ?? .used,
             grokMenuBarShowsQuota: try container.decodeIfPresent(Bool.self, forKey: .grokMenuBarShowsQuota) ?? false,
             grokMenuBarDisplayStyle: try container.decodeIfPresent(MenuBarQuotaDisplayStyle.self, forKey: .grokMenuBarDisplayStyle) ?? .detailed,
+            antigravityMenuBarQuotaItems: try container.decodeIfPresent([AntigravityMenuBarQuotaItem].self, forKey: .antigravityMenuBarQuotaItems) ?? AntigravityMenuBarQuotaItem.defaults,
             claudeQuotaPercentBasis: claudeBasis,
             claudeMenuBarQuotaItems: claudeItems,
             claudeProxy: try container.decodeIfPresent(NetworkProxySettings.self, forKey: .claudeProxy) ?? .init(),
             visiblePanelModules: visiblePanelModules,
-            panelModuleLayoutVersion: max(2, storedLayoutVersion),
+            panelModuleLayoutVersion: max(4, storedLayoutVersion),
             refreshIntervalMinutes: try container.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes) ?? 30,
             codexRefreshIntervalSeconds: try container.decodeIfPresent(Int.self, forKey: .codexRefreshIntervalSeconds) ?? 300,
             monthlyTokenBudget: try container.decodeIfPresent(Int.self, forKey: .monthlyTokenBudget),
