@@ -129,15 +129,50 @@ public struct CodexSessionParser: ProviderParser {
     }
 
     public func shouldParseFile(_ url: URL) -> Bool {
-        url.pathExtension.lowercased() == "jsonl"
+        let name = url.lastPathComponent.lowercased()
+        return name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst")
+    }
+
+    func sessionKey(for url: URL) -> String {
+        let plainURL = url.pathExtension.lowercased() == "zst" ? url.deletingPathExtension() : url
+        let name = plainURL.lastPathComponent
+        return name.hasPrefix("rollout-") ? name : plainURL.path
+    }
+
+    static var zstdExecutableURL: URL? {
+        JSONLineReader.zstdExecutableURL
     }
 
     public func parseFile(at url: URL, fromOffset: Int64?) throws -> [TokenEntry] {
-        let project = (try? Self.projectName(in: url)) ?? "unknown"
+        if url.pathExtension.lowercased() == "zst" {
+            return try parseArchive(at: url, fromOffset: fromOffset).entries
+        }
         let rows = try JSONLineReader.objects(at: url, fromOffset: fromOffset)
         let metadataRows = fromOffset == nil ? rows : (try? JSONLineReader.objects(at: url, fromOffset: nil)) ?? rows
+        return tokenEntries(rows: rows, project: Self.projectName(in: metadataRows), fallbackModel: Self.modelName(in: metadataRows), url: url)
+    }
+
+    func parseArchive(at url: URL, fromOffset: Int64?) throws -> (entries: [TokenEntry], decodedSize: Int64) {
+        let data = try JSONLineReader.decompressZstd(at: url)
+        // Codex writes token_count as an unescaped JSON string. Filter out transcript lines before decoding.
+        let marker = Data(#""token_count""#.utf8)
+        var project: String?
+        var model: String?
+        var tokenRows: [JSONLineObject] = []
+        JSONLineReader.forEachLine(in: data) { offset, line in
+            let containsUsage = offset >= (fromOffset ?? 0) && line.range(of: marker) != nil
+            guard containsUsage || project == nil || model == nil,
+                  let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+            let row = JSONLineObject(lineNumber: 0, object: object)
+            if project == nil { project = Self.projectName(in: [row]) }
+            if model == nil { model = Self.modelName(in: [row]) }
+            if containsUsage { tokenRows.append(row) }
+        }
+        return (tokenEntries(rows: tokenRows, project: project, fallbackModel: model, url: url), Int64(data.count))
+    }
+
+    private func tokenEntries(rows: [JSONLineObject], project: String?, fallbackModel: String?, url: URL) -> [TokenEntry] {
         let fallbackDate = ProviderJSON.fileModificationDate(url) ?? Date()
-        let fallbackModel = Self.modelName(in: metadataRows) ?? "unknown"
 
         return rows.compactMap { row in
             guard ProviderJSON.string(row.object, "type") == "event_msg",
@@ -151,6 +186,7 @@ public struct CodexSessionParser: ProviderParser {
             let model = ProviderJSON.string(info, "model")
                 ?? ProviderJSON.string(row.object, "model")
                 ?? fallbackModel
+                ?? "unknown"
             let timestamp = ProviderJSON.date(row.object["timestamp"])
                 ?? ProviderJSON.date(payload["timestamp"])
                 ?? ProviderJSON.date(info["timestamp"])
@@ -173,7 +209,7 @@ public struct CodexSessionParser: ProviderParser {
             return TokenEntry(
                 source: sourceID,
                 model: model,
-                project: project,
+                project: project ?? "unknown",
                 timestamp: timestamp,
                 inputTokens: normalized.input,
                 outputTokens: normalized.output,
@@ -185,8 +221,7 @@ public struct CodexSessionParser: ProviderParser {
         }
     }
 
-    private static func projectName(in url: URL) throws -> String {
-        let rows = try JSONLineReader.objects(at: url, fromOffset: nil)
+    private static func projectName(in rows: [JSONLineObject]) -> String? {
         for row in rows {
             guard ProviderJSON.string(row.object, "type") == "session_meta",
                   let payload = ProviderJSON.dictionary(row.object["payload"]),
@@ -196,7 +231,7 @@ public struct CodexSessionParser: ProviderParser {
             let name = URL(fileURLWithPath: cwd, isDirectory: true).lastPathComponent
             return name.isEmpty ? "unknown" : name
         }
-        return "unknown"
+        return nil
     }
 
     private static func modelName(in rows: [JSONLineObject]) -> String? {
@@ -506,6 +541,19 @@ private struct JSONLineObject {
 }
 
 private enum JSONLineReader {
+    static func forEachLine(in data: Data, _ body: (Int64, Data) -> Void) {
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            guard let base = bytes.baseAddress else { return }
+            var start = 0
+            while start < bytes.count {
+                let newline = memchr(base + start, 0x0A, bytes.count - start)
+                let end = newline.map { base.distance(to: UnsafeRawPointer($0)) } ?? bytes.count
+                body(Int64(start), data[start..<end])
+                start = end + 1
+            }
+        }
+    }
+
     static func objects(at url: URL, fromOffset: Int64?) throws -> [JSONLineObject] {
         let data = try dataFromFile(at: url, fromOffset: fromOffset)
         guard !data.isEmpty else { return [] }
@@ -539,6 +587,32 @@ private enum JSONLineReader {
         }
 
         return handle.readDataToEndOfFile()
+    }
+
+    static var zstdExecutableURL: URL? {
+        ["/usr/bin/zstd", "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"]
+            .first(where: FileManager.default.isExecutableFile(atPath:))
+            .map { URL(fileURLWithPath: $0) }
+    }
+
+    static func decompressZstd(at url: URL) throws -> Data {
+        let process = Process()
+        guard let executable = zstdExecutableURL else {
+            throw CocoaError(.executableNotLoadable)
+        }
+        process.executableURL = executable
+        process.arguments = ["-dc", "--", url.path]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        // Drain stdout before waiting so a large archive cannot fill the pipe and stall.
+        let decoded = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return decoded
     }
 }
 

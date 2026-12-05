@@ -117,29 +117,39 @@ public final class UsageDatabase: @unchecked Sendable {
 
     public func scanFile(path: String) throws -> ScanFileRecord? {
         try locked {
-            var record: ScanFileRecord?
-            try queryUnlocked(
-                """
-                SELECT path, source, size, mtime_ns, parser_state_json, last_parsed_at
-                FROM scan_files
-                WHERE path = ?;
-                """,
-                bind: { statement in
-                    try bindText(path, to: statement, at: 1)
-                },
-                row: { statement in
-                    record = ScanFileRecord(
-                        path: columnString(statement, 0),
-                        source: columnString(statement, 1),
-                        size: sqlite3_column_int64(statement, 2),
-                        mtimeNS: sqlite3_column_int64(statement, 3),
-                        parserStateJSON: columnString(statement, 4),
-                        lastParsedAt: sqlite3_column_int64(statement, 5)
-                    )
-                }
-            )
-            return record
+            try scanFileUnlocked(path: path)
         }
+    }
+
+    func scanFiles(source: String) throws -> [ScanFileRecord] {
+        try locked {
+            var records: [ScanFileRecord] = []
+            try queryUnlocked(
+                "SELECT path, source, size, mtime_ns, parser_state_json, last_parsed_at FROM scan_files WHERE source = ?;",
+                bind: { try bindText(source, to: $0, at: 1) }
+            ) { records.append(scanFileRecord(from: $0)) }
+            return records
+        }
+    }
+
+    private func scanFileUnlocked(path: String) throws -> ScanFileRecord? {
+        var record: ScanFileRecord?
+        try queryUnlocked(
+            "SELECT path, source, size, mtime_ns, parser_state_json, last_parsed_at FROM scan_files WHERE path = ?;",
+            bind: { try bindText(path, to: $0, at: 1) }
+        ) { record = scanFileRecord(from: $0) }
+        return record
+    }
+
+    private func scanFileRecord(from statement: OpaquePointer) -> ScanFileRecord {
+        ScanFileRecord(
+            path: columnString(statement, 0),
+            source: columnString(statement, 1),
+            size: sqlite3_column_int64(statement, 2),
+            mtimeNS: sqlite3_column_int64(statement, 3),
+            parserStateJSON: columnString(statement, 4),
+            lastParsedAt: sqlite3_column_int64(statement, 5)
+        )
     }
 
     public func upsertScanFile(path: String, source: String, size: Int64, mtimeNS: Int64, parserStateJSON: String, parsedAt: Date = Date()) throws {
@@ -156,7 +166,7 @@ public final class UsageDatabase: @unchecked Sendable {
     }
 
     @discardableResult
-    public func prepareForScan(cacheVersion: String, sourceIDs: [String]) throws -> Bool {
+    public func prepareForScan(cacheVersion: String, sourceIDs: [String], compatibleVersions: Set<String> = []) throws -> Bool {
         try locked {
             let uniqueSources = Array(Set(sourceIDs)).filter { !$0.isEmpty }.sorted()
             let staleSources = try uniqueSources.filter { sourceID in
@@ -167,9 +177,14 @@ public final class UsageDatabase: @unchecked Sendable {
             try executeUnlocked("BEGIN IMMEDIATE TRANSACTION;")
             do {
                 for sourceID in staleSources {
-                    try deleteBucketsUnlocked(source: sourceID)
-                    try deleteScanFilesUnlocked(source: sourceID)
-                    try setMetaUnlocked(key: Self.scanCacheVersionKey(for: sourceID), value: cacheVersion)
+                    let key = Self.scanCacheVersionKey(for: sourceID)
+                    let previous = try metaValueUnlocked(key: key)
+                    guard previous != cacheVersion else { continue }
+                    if previous.map(compatibleVersions.contains) != true {
+                        try deleteBucketsUnlocked(source: sourceID)
+                        try deleteScanFilesUnlocked(source: sourceID)
+                    }
+                    try setMetaUnlocked(key: key, value: cacheVersion)
                 }
                 try setMetaUnlocked(key: "scan_cache_version", value: cacheVersion)
                 try executeUnlocked("COMMIT;")
@@ -198,6 +213,47 @@ public final class UsageDatabase: @unchecked Sendable {
                 for bucket in buckets {
                     try upsertBucketUnlocked(bucket, strategy: strategy)
                 }
+                try executeUnlocked("COMMIT;")
+                return buckets.count
+            } catch {
+                try? executeUnlocked("ROLLBACK;")
+                throw error
+            }
+        }
+    }
+
+    func ingestScannedFile(
+        _ file: ScanFileRecord,
+        replacing previous: ScanFileRecord?,
+        entries: [TokenEntry],
+        strategy: BucketMergeStrategy
+    ) throws -> Int {
+        try locked {
+            try executeUnlocked("BEGIN IMMEDIATE TRANSACTION;")
+            do {
+                let previousPath = previous?.path ?? file.path
+                let current = try scanFileUnlocked(path: previousPath)
+                let destination = previousPath == file.path ? nil : try scanFileUnlocked(path: file.path)
+                guard current == previous, destination == nil else {
+                    try executeUnlocked("ROLLBACK;")
+                    return 0
+                }
+                let parsedAt = Date(timeIntervalSince1970: Double(file.lastParsedAt))
+                let buckets = entries.isEmpty ? [] : try makeBuckets(
+                    entries: entries, pricingRows: pricingRowsUnlocked(), syncedAt: parsedAt
+                )
+                for bucket in buckets {
+                    try upsertBucketUnlocked(bucket, strategy: strategy)
+                }
+                if previousPath != file.path {
+                    try executePreparedUnlocked("DELETE FROM scan_files WHERE path = ?;") {
+                        try bindText(previousPath, to: $0, at: 1)
+                    }
+                }
+                try updateScanFileUnlocked(
+                    path: file.path, source: file.source, size: file.size, mtimeNS: file.mtimeNS,
+                    parserStateJSON: file.parserStateJSON, parsedAt: parsedAt
+                )
                 try executeUnlocked("COMMIT;")
                 return buckets.count
             } catch {

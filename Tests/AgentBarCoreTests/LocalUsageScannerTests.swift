@@ -59,6 +59,77 @@ final class LocalUsageScannerTests: XCTestCase {
         XCTAssertEqual(entries[0].model, "gpt-5-codex")
     }
 
+    func testCodexParserReadsCompressedSessionArchive() throws {
+        let home = temporaryDirectory()
+        let session = try writeCodexSession(
+            home: home,
+            lines: [
+                codexMeta(cwd: "/tmp/work/agentbar"),
+                codexTokenLine(model: "gpt-5-codex", input: 20, output: 10, cached: 0, cacheCreate: 0, reasoning: 0, total: 30)
+            ]
+        )
+        let archive = session.deletingPathExtension().appendingPathExtension("jsonl.zst")
+        try compressCodexSession(session, to: archive)
+        try FileManager.default.removeItem(at: session)
+
+        let entries = try CodexSessionParser(environment: { [:] }, homeDirectory: home).parseFile(at: archive, fromOffset: nil)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].project, "agentbar")
+        XCTAssertEqual(entries[0].totalTokens, 30)
+        XCTAssertTrue(CodexSessionParser(environment: { [:] }, homeDirectory: home).shouldParseFile(archive))
+    }
+
+    func testScannerBackfillsArchiveWithoutReplacingHistoryOnCompatibleUpgrade() throws {
+        let home = temporaryDirectory()
+        let database = try UsageDatabase(dbURL: home.appendingPathComponent("agentbar.db"))
+        try database.prepareForScan(cacheVersion: "4", sourceIDs: ["codex"])
+        let timestamp = fixedDate("2026-06-13T10:00:00Z")
+        _ = try database.ingest(entries: [
+            TokenEntry(source: "codex", model: "gpt-5-codex", project: "agentbar", timestamp: timestamp, inputTokens: 50, outputTokens: 10, dedupKey: "pruned-session")
+        ])
+        let parser = CodexSessionParser(environment: { [:] }, homeDirectory: home)
+        let scanner = UsageScanner(database: database, parsers: [parser],
+                                  logger: UsageScannerLogger(logURL: home.appendingPathComponent("scanner.log")))
+        let session = try writeCodexSession(home: home, lines: [
+            codexMeta(cwd: "/tmp/work/agentbar"),
+            codexTokenLine(model: "gpt-5-codex", input: 20, output: 10, cached: 0, cacheCreate: 0, reasoning: 0, total: 30)
+        ])
+        let archive = session.appendingPathExtension("zst")
+        try compressCodexSession(session, to: archive)
+        try FileManager.default.removeItem(at: session)
+
+        XCTAssertEqual(try scanner.scan().scannedFiles, 1)
+        XCTAssertEqual(try scanner.scan().skippedFiles, 1)
+        XCTAssertEqual(try database.usageSummary(now: timestamp, settings: AppSettings()).today.totalTokens, 90)
+    }
+
+    func testScannerCountsOnlyNewUsageWhenCodexRolloutMovesToCompressedArchive() throws {
+        let home = temporaryDirectory()
+        let database = try UsageDatabase(dbURL: home.appendingPathComponent("agentbar.db"))
+        let parser = CodexSessionParser(environment: { [:] }, homeDirectory: home)
+        let scanner = UsageScanner(database: database, parsers: [parser],
+                                  logger: UsageScannerLogger(logURL: home.appendingPathComponent("scanner.log")))
+        let session = try writeCodexSession(home: home, lines: [
+            codexMeta(cwd: "/tmp/work/agentbar"),
+            codexTokenLine(model: "gpt-5-codex", input: 20, output: 10, cached: 0, cacheCreate: 0, reasoning: 0, total: 30)
+        ], filename: "rollout-2026-06-13T10-00-00-example.jsonl")
+        XCTAssertEqual(try scanner.scan().scannedFiles, 1)
+        let archiveDirectory = home.appendingPathComponent(".codex/archived_sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: archiveDirectory, withIntermediateDirectories: true)
+        let archive = archiveDirectory.appendingPathComponent(session.lastPathComponent).appendingPathExtension("zst")
+        try compressCodexSession(session, to: archive)
+        XCTAssertEqual(try scanner.scan().skippedFiles, 1)
+        appendLine(codexTokenLine(model: "gpt-5-codex", input: 40, output: 10, cached: 0, cacheCreate: 0, reasoning: 0, total: 50), to: session)
+        try compressCodexSession(session, to: archive)
+        try FileManager.default.removeItem(at: session)
+
+        XCTAssertEqual(try scanner.scan().parsedEntries, 1)
+        XCTAssertEqual(try scanner.scan().skippedFiles, 1)
+        XCTAssertNil(try database.scanFile(path: session.path))
+        let summary = try database.usageSummary(now: fixedDate("2026-06-13T10:00:00Z"), settings: AppSettings())
+        XCTAssertEqual(summary.today.totalTokens, 80)
+    }
+
     func testClaudeParserSplitsThinkingFromOutputWhenReasoningMissing() throws {
         let home = temporaryDirectory()
         let project = home.appendingPathComponent(".claude/projects/-tmp-work-agentbar", isDirectory: true)
@@ -351,10 +422,22 @@ final class LocalUsageScannerTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
     }
 
-    private func writeCodexSession(home: URL, lines: [String]) throws -> URL {
+    private func compressCodexSession(_ session: URL, to archive: URL) throws {
+        guard let executable = CodexSessionParser.zstdExecutableURL else {
+            throw XCTSkip("zstd is unavailable")
+        }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["-q", "-f", "-o", archive.path, session.path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+    }
+
+    private func writeCodexSession(home: URL, lines: [String], filename: String = "session.jsonl") throws -> URL {
         let root = home.appendingPathComponent(".codex/sessions/2026/06/13", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let session = root.appendingPathComponent("session.jsonl")
+        let session = root.appendingPathComponent(filename)
         try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: session)
         return session
     }

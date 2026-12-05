@@ -48,7 +48,8 @@ public final class UsageScanner: @unchecked Sendable {
 
         _ = try database.prepareForScan(
             cacheVersion: Self.scanCacheVersion,
-            sourceIDs: parsers.map(\.sourceID)
+            sourceIDs: parsers.map(\.sourceID),
+            compatibleVersions: ["4"]
         )
 
         var result = UsageScanResult()
@@ -58,61 +59,92 @@ public final class UsageScanner: @unchecked Sendable {
                 try scanAntigravity(antigravity, result: &result)
                 continue
             }
-            var addDeltaEntries: [TokenEntry] = []
-            var maxSnapshotEntries: [TokenEntry] = []
-            var cacheUpdates: [(path: String, source: String, size: Int64, mtimeNS: Int64, parserStateJSON: String)] = []
-            for fileURL in candidateFiles(for: parser) {
+            let codex = parser as? CodexSessionParser
+            var files = candidateFiles(for: parser)
+            var codexCache: [String: ScanFileRecord] = [:]
+            if let codex {
+                // A rollout can move into archived_sessions and change its extension.
+                var choices: [String: URL] = [:]
+                for file in files {
+                    let key = codex.sessionKey(for: file)
+                    if choices[key] == nil || file.pathExtension.lowercased() == "jsonl" {
+                        choices[key] = file
+                    }
+                }
+                files = choices.values.sorted { $0.path < $1.path }
+                for cached in try database.scanFiles(source: codex.sourceID) {
+                    let key = codex.sessionKey(for: URL(fileURLWithPath: cached.path))
+                    guard let chosen = choices[key], codexCache[key]?.path != chosen.path else { continue }
+                    if cached.path == chosen.path || cached.lastParsedAt >= (codexCache[key]?.lastParsedAt ?? 0) {
+                        codexCache[key] = cached
+                    }
+                }
+            }
+            for fileURL in files {
                 do {
                     let attrs = try fileManager.attributesOfItem(atPath: fileURL.path)
                     let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
                     let modifiedAt = (attrs[.modificationDate] as? Date) ?? Date.distantPast
                     let mtimeNS = Int64(modifiedAt.timeIntervalSince1970 * 1_000_000_000)
-                    let cached = try database.scanFile(path: fileURL.path)
+                    let cached: ScanFileRecord?
+                    if let codex {
+                        cached = codexCache[codex.sessionKey(for: fileURL)]
+                    } else {
+                        cached = try database.scanFile(path: fileURL.path)
+                    }
 
-                    if cached?.size == size, cached?.mtimeNS == mtimeNS {
+                    if cached?.path == fileURL.path, cached?.size == size, cached?.mtimeNS == mtimeNS {
                         result.skippedFiles += 1
                         continue
                     }
 
-                    let canReadDelta = parser.supportsAppendOnlyParsing
-                        && (cached?.size ?? 0) > 0
-                        && size > (cached?.size ?? 0)
-                    let fromOffset = canReadDelta ? cached?.size : nil
-                    let entries = try parser.parseFile(at: fileURL, fromOffset: fromOffset)
+                    let progress = codex == nil ? nil : cached.flatMap {
+                        try? JSONDecoder().decode(ScanProgress.self, from: Data($0.parserStateJSON.utf8))
+                    }
+                    let previousSize = progress?.parsedSize ?? cached?.size ?? 0
+                    let entries: [TokenEntry]
+                    let parsedSize: Int64
+                    let strategy: BucketMergeStrategy
+                    if let codex, fileURL.pathExtension.lowercased() == "zst" {
+                        let archive = try autoreleasepool { try codex.parseArchive(at: fileURL, fromOffset: previousSize) }
+                        entries = archive.entries
+                        parsedSize = max(previousSize, archive.decodedSize)
+                        strategy = .addDelta
+                    } else if codex != nil, let cached, cached.path != fileURL.path {
+                        entries = try parser.parseFile(at: fileURL, fromOffset: previousSize)
+                        parsedSize = max(previousSize, size)
+                        strategy = .addDelta
+                    } else {
+                        let canReadDelta = parser.supportsAppendOnlyParsing && previousSize > 0 && size > previousSize
+                        entries = try parser.parseFile(at: fileURL, fromOffset: canReadDelta ? previousSize : nil)
+                        parsedSize = size
+                        strategy = canReadDelta || cached == nil ? .addDelta : .maxSnapshot
+                    }
                     result.scannedFiles += 1
                     result.parsedEntries += entries.count
 
-                    if canReadDelta || cached == nil {
-                        addDeltaEntries.append(contentsOf: entries)
-                    } else {
-                        maxSnapshotEntries.append(contentsOf: entries)
-                    }
-
-                    cacheUpdates.append((
+                    let record = ScanFileRecord(
                         path: fileURL.path,
                         source: parser.sourceID,
                         size: size,
                         mtimeNS: mtimeNS,
-                        parserStateJSON: #"{"parsedSize":\#(size)}"#
-                    ))
+                        parserStateJSON: #"{"parsedSize":\#(parsedSize)}"#,
+                        lastParsedAt: Int64(Date().timeIntervalSince1970)
+                    )
+                    result.writtenBuckets += try database.ingestScannedFile(
+                        record, replacing: cached, entries: entries, strategy: strategy
+                    )
                 } catch {
                     logger.log("Failed to scan \(fileURL.path): \(error.localizedDescription)")
                 }
             }
-            result.writtenBuckets += try database.ingest(entries: addDeltaEntries, strategy: .addDelta)
-            result.writtenBuckets += try database.ingest(entries: maxSnapshotEntries, strategy: .maxSnapshot)
-            for update in cacheUpdates {
-                try database.upsertScanFile(
-                    path: update.path,
-                    source: update.source,
-                    size: update.size,
-                    mtimeNS: update.mtimeNS,
-                    parserStateJSON: update.parserStateJSON
-                )
-            }
         }
 
         return result
+    }
+
+    private struct ScanProgress: Decodable {
+        let parsedSize: Int64
     }
 
     private func scanAntigravity(_ parser: AntigravityUsageParser, result: inout UsageScanResult) throws {
