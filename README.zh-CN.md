@@ -8,7 +8,7 @@
   <a href="README.md">English</a>
 </p>
 
-AgentBar 是一个本地优先的 macOS 菜单栏应用，用来查看 AI 编程助手的使用量。它会扫描你 Mac 上的本地使用记录，估算 token 和费用，并把本地使用量与 Codex 配额进度显示在菜单栏里。
+AgentBar 是一个本地优先的 macOS 菜单栏应用，用来查看 AI 编程助手的使用量。它会扫描你 Mac 上的本地使用记录，估算 token 和费用，并在菜单栏显示本地使用量，以及 Codex、Claude、Antigravity、Grok 和 DeepSeek 的额度。
 
 <img src="docs/assets/agentbar-dashboard.png" alt="AgentBar 主界面" width="420">
 
@@ -67,10 +67,12 @@ open .build/AgentBar.app
 
 ## 功能
 
-<img src="docs/assets/agentbar-menu-bar.png" alt="AgentBar 菜单栏" width="220">
+<img src="docs/assets/agentbar-menu-bar.png" alt="AgentBar 菜单栏" width="420">
 
-- 支持配额、提醒、本地使用量等菜单栏显示模式。
-- 显示 Codex 5 小时和 7 天滚动窗口配额。
+- 在预览里拖拽排序，并可在额度前显示对应服务的图标。
+- Codex、Claude、Antigravity 的 5 小时和 7 天窗口合并为一条显示。
+- 面板中显示 DeepSeek Harness 余额；菜单栏需单独打开该行。
+- 本地用量可按已用 tokens、已用费用或剩余预算显示。
 - 汇总今日、近 7 天和全部使用量。
 - 在用量摘要卡片底层显示折线趋势，用来观察时间和用量变化。
 - 按来源展示使用量，例如 Codex、Claude Code。
@@ -82,9 +84,9 @@ open .build/AgentBar.app
 
 ## 设置
 
-菜单栏面板按服务对齐显示 5h 和 7d 剩余额度，点开服务行可查看详情和重置时间。界面跟随系统深浅色外观，在 macOS 26 使用液态玻璃。
+菜单栏面板按服务对齐显示 5h 和 7d 剩余额度，点开服务行可查看详情和重置时间。DeepSeek 用同一行宽度显示剩余余额。界面跟随系统深浅色外观，在 macOS 26 使用液态玻璃。
 
-设置分为「菜单栏」「面板模块」「刷新」和「数据」。在「菜单栏」中选择服务，即可调整它的显示方式。
+设置分为「菜单栏」「面板模块」「刷新」和「数据」。「菜单栏」里用量排在最前，后面是各个服务。在预览中拖拽胶囊即可改变菜单栏顺序。每一条额度可以开关 5h、7d 文字和图标，并选择已用或剩余、详细或精简。
 
 <img src="docs/assets/agentbar-settings.png" alt="AgentBar 设置" width="560">
 
@@ -94,15 +96,21 @@ AgentBar 会读取支持的编程助手在本地生成的使用记录，从中�
 
 配额信息和本地使用量是分开的。可用时，AgentBar 会通过网络刷新配额状态并缓存在本地，这样菜单栏在两次刷新之间也能保持可用。
 
-在“设置 → 菜单栏”中，Codex 和 Claude 的 **5h**、**7d** 额度均可独立选择是否显示、已用／剩余和**详细／精简**。详细包含服务名称（如 `Claude 5h 25%`），精简省略名称（`5h 25%`）；Grok 也支持详细／精简。旧版 Claude 的显示设置会迁移到两个额度窗口。
+在「设置 → 菜单栏」中打开某一行即可显示。Codex、Claude 和 Antigravity 的 **5h** 与 **7d** 合为一条。**详细**会带一次服务名，例如 `Claude 5h 25% 7d 40%`；**精简**省略名称，例如 `5h 25% 7d 40%`。已用或剩余、详细或精简会同时作用于这两个窗口。5h 和 7d 这两个字可以分别隐藏，也可以在条目前面加上服务图标。Grok 和 DeepSeek 各自有详细或精简。本地用量可以显示已用 tokens、已用费用或剩余预算。
 
-同一服务的名称只在第一个可见的“详细”项目中显示一次。同一服务的额度窗口用空格分隔，不同服务之间用 `·` 分隔，例如 `Codex 5h 25% 7d 40% · Claude 5h 25% 7d 40%`。
+菜单栏中的项目之间用 `·` 分隔。
 
 ### Antigravity
 
 AgentBar 从 Antigravity 桌面版和 CLI 的本地会话数据库读取 token 历史。在“设置 → 面板模块”启用“Antigravity 额度”，可按模型组和窗口查看剩余额度。打开桌面版即可刷新额度，也可登录 Antigravity CLI（1.1.11 或以上）在桌面版关闭时刷新。两种来源都不可用时，显示上次成功读取的额度和时间。
 
-在「设置 → 菜单栏」选择 **Antigravity**，将显示切到「计划」并启用 **5h** 或 **7d**，即可直接在菜单栏显示。每个窗口取模型组中的最低剩余额度，可独立选择已用／剩余和详细／精简。
+在「设置 → 菜单栏」打开 **Antigravity**，即可同时显示 5h 和 7d。每个窗口取模型组中的最低剩余额度。已用或剩余、详细或精简会同时作用于这两个窗口。
+
+### DeepSeek
+
+AgentBar 使用 DeepSeek Harness 里已经保存的 API key。它会依次查看环境变量和 `~/.dsh/.env` 中的 `DEEPSEEK_API_KEY`，以及 `~/.dsh/.credentials.yaml` 或 `~/Library/Application Support/dsh-desktop/harness/.credentials.yaml` 里的同名引用。在「面板模块」启用「DeepSeek 额度」后，会请求 `https://api.deepseek.com/user/balance`，并在面板里显示剩余余额、赠金和充值金额。
+
+在「设置 → 菜单栏」打开 **DeepSeek** 后，余额才会出现在菜单栏。详细格式类似 `DeepSeek CNY 12.34`，精简只显示金额。这一行默认关闭。
 
 ### Claude 订阅额度
 
@@ -125,6 +133,7 @@ AgentBar 以本地扫描和本地存储为基础，不需要服务器来计算�
 会用到网络的场景包括：
 
 - 配置后刷新 Codex 配额。
+- 启用 DeepSeek 面板模块或菜单栏行时，刷新 DeepSeek 余额。
 - 点击“网络补查”时，通过 Claude Code 登录查询 Claude 订阅额度。
 - 点击检测按钮时，查询 Claude 出口 IP。
 - 检查 GitHub Releases 中的新版本。

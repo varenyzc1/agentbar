@@ -8,7 +8,7 @@
   <a href="README.zh-CN.md">中文</a>
 </p>
 
-AgentBar is a local-first macOS menu bar app for tracking AI coding assistant usage. It scans usage records on your Mac, estimates token and cost totals, and shows local usage plus Codex quota progress directly in the menu bar.
+AgentBar is a local-first macOS menu bar app for tracking AI coding assistant usage. It scans usage records on your Mac, estimates token and cost totals, and shows local usage plus Codex, Claude, Antigravity, Grok, and DeepSeek quota in the menu bar.
 
 <img src="docs/assets/agentbar-dashboard.png" alt="AgentBar dashboard" width="420">
 
@@ -67,10 +67,12 @@ open .build/AgentBar.app
 
 ## Features
 
-<img src="docs/assets/agentbar-menu-bar.png" alt="AgentBar menu bar" width="220">
+<img src="docs/assets/agentbar-menu-bar.png" alt="AgentBar menu bar" width="420">
 
-- Menu bar display modes for quota, alerts, or local usage.
-- Codex quota indicators for 5-hour and 7-day rolling windows.
+- Reorder menu bar items in the preview, and place a provider logo before a quota.
+- Codex, Claude, and Antigravity 5-hour and 7-day windows shown together.
+- DeepSeek Harness balance in the panel, and in the menu bar when that row is enabled.
+- Local usage as used tokens, used cost, or remaining budget.
 - Local usage summaries for today, 7 days, and all time.
 - Subtle sparkline backgrounds on summary cards to show usage trends over time.
 - Source breakdowns for tools such as Codex and Claude Code.
@@ -82,9 +84,9 @@ open .build/AgentBar.app
 
 ## Settings
 
-The menu bar panel groups remaining quota by provider, with aligned 5h and 7d columns. Select a provider to see its detailed quota and reset times. AgentBar follows the system appearance and uses Liquid Glass on macOS 26.
+The menu bar panel groups remaining quota by provider, with aligned 5h and 7d columns. Select a provider to see its detailed quota and reset times. DeepSeek uses that width for the remaining balance. AgentBar follows the system appearance and uses Liquid Glass on macOS 26.
 
-Settings are organized into **Menu Bar**, **Panel modules**, **Refresh**, and **Data**. Choose a provider in **Menu Bar** to set its display preferences.
+Settings are organized into **Menu Bar**, **Panel modules**, **Refresh**, and **Data**. **Menu Bar** lists local usage first, then each provider. Drag the chips in the preview to change the menu bar order. A quota row can show the 5h and 7d labels, the provider logo, used or remaining percent, and a detailed or compact name.
 
 <img src="docs/assets/agentbar-settings.png" alt="AgentBar settings" width="560">
 
@@ -94,15 +96,21 @@ AgentBar reads local usage files produced by supported coding assistants, parses
 
 Quota information is separate from local usage totals. When available, AgentBar refreshes quota state over the network and caches it locally so the menu bar remains useful between refreshes.
 
-In **Settings → Menu Bar**, Codex and Claude each have separate **5h** and **7d** controls for visibility, used/remaining percentages, and **Detailed / Compact** labels. Detailed includes the service name (for example `Claude 5h 25%`); Compact omits it (`5h 25%`). Grok also supports Detailed / Compact labels. Existing Claude display settings migrate to both windows.
+In **Settings → Menu Bar**, turn a row on to show it. Codex, Claude, and Antigravity keep **5h** and **7d** together as one item. **Detailed** includes the service name once, for example `Claude 5h 25% 7d 40%`. **Compact** omits the name, for example `5h 25% 7d 40%`. Used or remaining, and detailed or compact, apply to both windows. The **5h** and **7d** words can be hidden on their own, and a provider logo can sit in front of the item. Grok and DeepSeek have their own detailed or compact labels. Local usage can show used tokens, used cost, or remaining budget.
 
-The menu bar shows each service name only once, at its first visible Detailed item. Windows for the same service are separated by spaces; services are separated by `·`, for example `Codex 5h 25% 7d 40% · Claude 5h 25% 7d 40%`.
+Items in the menu bar are separated by `·`.
 
 ### Antigravity
 
 AgentBar reads token history from local Antigravity desktop and CLI conversation databases. In **Settings → Panel modules**, enable **Antigravity quota** to see remaining quota by model group and window. Refresh with the desktop app open, or sign in to Antigravity CLI (1.1.11 or later) for quota updates while the desktop app is closed. When neither source is available, AgentBar shows the last successful reading and its timestamp.
 
-In **Settings → Menu Bar**, choose **Antigravity**, select **Plan**, and turn on **5h** or **7d** to show the selected window directly in the menu bar. Each window displays the lowest remaining quota across model groups and has its own Used / Remaining and Detailed / Compact settings.
+In **Settings → Menu Bar**, turn on **Antigravity** to show 5h and 7d together. Each window uses the lowest remaining quota across model groups. Used or remaining, and detailed or compact, apply to both windows.
+
+### DeepSeek
+
+AgentBar uses the DeepSeek API key already stored for DeepSeek Harness. It checks `DEEPSEEK_API_KEY` in the environment and `~/.dsh/.env`, then the `DEEPSEEK_API_KEY` reference in `~/.dsh/.credentials.yaml` or `~/Library/Application Support/dsh-desktop/harness/.credentials.yaml`. With **DeepSeek quota** enabled under **Panel modules**, it requests `https://api.deepseek.com/user/balance` and shows the remaining balance, granted credit, and top-up.
+
+Turn on **DeepSeek** under **Settings → Menu Bar** to show the balance there. Detailed reads `DeepSeek CNY 12.34`; Compact shows the amount only. That menu bar row stays off until you enable it.
 
 ### Claude subscription quota
 
@@ -125,6 +133,7 @@ AgentBar is designed around local scanning and local storage. It does not need a
 Network access is used for:
 
 - Codex quota refreshes, when configured.
+- DeepSeek balance refresh, when the panel module or menu bar row is enabled.
 - Manual Claude quota lookups using the existing Claude Code login.
 - Claude outbound IP checks, only when you click the check button.
 - GitHub release checks for updates.
