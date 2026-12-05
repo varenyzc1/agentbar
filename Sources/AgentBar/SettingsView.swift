@@ -30,7 +30,6 @@ struct SettingsView: View {
     }
 
     @State private var tab: Tab = .menuBar
-    @State private var provider: AgentBarQuotaProvider = .antigravity
 
     var body: some View {
         VStack(spacing: 0) {
@@ -303,29 +302,6 @@ struct SettingsView: View {
         AgentBarCopy(language: language)
     }
 
-    private var menuBarModeBinding: Binding<CodexMenuBarMode> {
-        Binding(
-            get: { model.settings.codexMenuBarMode },
-            set: { mode in
-                model.settings.codexMenuBarMode = mode
-                model.persistSettings()
-                if mode == .plan, model.settings.antigravityMenuBarQuotaItems.contains(where: \.isEnabled) {
-                    Task { await model.refreshAntigravityQuota() }
-                }
-            }
-        )
-    }
-
-    private var menuBarMetricBinding: Binding<MenuBarMetric> {
-        Binding(
-            get: { model.settings.menuBarMetric },
-            set: { metric in
-                model.settings.menuBarMetric = metric
-                model.persistSettings()
-            }
-        )
-    }
-
     private var refreshBinding: Binding<Int> {
         Binding(
             get: { Int(refreshIntervalSeconds) ?? model.settings.codexRefreshIntervalSeconds },
@@ -389,53 +365,6 @@ struct SettingsView: View {
         Binding(
             get: { model.settings.launchAtLogin },
             set: { model.setLaunchAtLogin($0) }
-        )
-    }
-
-    private var showQuotaLabelsBinding: Binding<Bool> {
-        Binding(
-            get: { model.settings.codexMenuBarShowsQuotaLabels },
-            set: { showsLabels in
-                model.settings.codexMenuBarShowsQuotaLabels = showsLabels
-                model.persistSettings()
-            }
-        )
-    }
-
-    private var showLocalUsageBinding: Binding<Bool> {
-        Binding(
-            get: { model.settings.codexMenuBarShowsLocalUsage },
-            set: { showsLocalUsage in
-                model.settings.codexMenuBarShowsLocalUsage = showsLocalUsage
-                model.persistSettings()
-            }
-        )
-    }
-
-    private var showGrokQuotaBinding: Binding<Bool> {
-        Binding(
-            get: { model.settings.grokMenuBarShowsQuota },
-            set: { showsQuota in
-                model.settings.grokMenuBarShowsQuota = showsQuota
-                model.persistSettings()
-            }
-        )
-    }
-
-    private var grokQuotaBasisBinding: Binding<CodexQuotaPercentBasis> {
-        Binding(
-            get: { model.settings.grokQuotaPercentBasis },
-            set: { basis in
-                model.settings.grokQuotaPercentBasis = basis
-                model.persistSettings()
-            }
-        )
-    }
-
-    private var grokDisplayStyleBinding: Binding<MenuBarQuotaDisplayStyle> {
-        Binding(
-            get: { model.settings.grokMenuBarDisplayStyle },
-            set: { model.settings.grokMenuBarDisplayStyle = $0; model.persistSettings() }
         )
     }
 
@@ -509,148 +438,7 @@ struct SettingsView: View {
     }
 
     private var menuBarControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Text(copy.menuBar)
-                    .font(.system(size: 12, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-
-                MenuBarLabelView(model: model)
-                    .font(.caption.monospacedDigit())
-                    .agentBarPrimaryText()
-                    .padding(.horizontal, 9)
-                    .frame(minHeight: 23)
-                    .agentBarGlass(in: Capsule())
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(copy.menuBarPreview)
-                    .accessibilityValue(model.menuBarTitle)
-            }
-            .padding(.horizontal, 7)
-
-            HStack(alignment: .top, spacing: 0) {
-                providerList
-                    .frame(width: 146)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .background(AgentBarStyle.selectedBackground(colorScheme).opacity(0.36))
-
-                Rectangle()
-                    .fill(AgentBarStyle.stroke(colorScheme).opacity(0.65))
-                    .frame(width: 1)
-                    .accessibilityHidden(true)
-
-                providerSettings
-                    .padding(14)
-                    .frame(maxWidth: .infinity, minHeight: 238, alignment: .topLeading)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .background(AgentBarStyle.cardBackground(colorScheme).opacity(colorScheme == .dark ? 0.65 : 0.48))
-            .clipShape(RoundedRectangle(cornerRadius: 13))
-            .overlay {
-                RoundedRectangle(cornerRadius: 13)
-                    .strokeBorder(AgentBarStyle.stroke(colorScheme).opacity(0.7))
-                    .allowsHitTesting(false)
-            }
-        }
-        .agentBarPrimaryText()
-    }
-
-    private var providerList: some View {
-        VStack(spacing: 3) {
-            ForEach(AgentBarQuotaProvider.allCases) { item in
-                Button {
-                    provider = item
-                } label: {
-                    Label {
-                        Text(item.rawValue)
-                    } icon: {
-                        QuotaProviderLogo(provider: item)
-                    }
-                    .font(.system(size: 12, weight: item == provider ? .semibold : .medium))
-                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                    .padding(.horizontal, 9)
-                    .foregroundStyle(AgentBarStyle.primaryText(colorScheme))
-                    .background(item == provider ? AgentBarStyle.selectedBackground(colorScheme) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(item == provider ? .isSelected : [])
-            }
-        }
-        .padding(7)
-    }
-
-    private var providerSettings: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .leading) {
-                Text(provider.rawValue)
-                    .font(.system(size: 16, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                AgentBarSegmentedPicker(options: CodexMenuBarMode.allCases, selection: menuBarModeBinding, title: copy.menuModeTitle)
-                    .frame(width: 210)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel(copy.display)
-            }
-
-            switch model.settings.codexMenuBarMode {
-            case .plan:
-                providerQuotaSettings
-                if provider == .codex {
-                    settingRow(copy.labels, labelWidth: 62) {
-                        Button { showQuotaLabelsBinding.wrappedValue.toggle() } label: {
-                            AgentBarCheckbox(isOn: showQuotaLabelsBinding.wrappedValue)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(copy.codexWindowLabels)
-                        Text(copy.codexWindowLabels)
-                            .font(.caption)
-                            .agentBarSecondaryText()
-                    }
-                }
-                settingRow(copy.usage, labelWidth: 62) {
-                    Button { showLocalUsageBinding.wrappedValue.toggle() } label: {
-                        AgentBarCheckbox(isOn: showLocalUsageBinding.wrappedValue)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(copy.usage)
-                    usageMetricControl.disabled(!showLocalUsageBinding.wrappedValue)
-                }
-            case .iconOnly:
-                settingRow(copy.metric, labelWidth: 62) { usageMetricControl }
-            case .alerts:
-                EmptyView()
-            }
-        }
-    }
-
-    private var usageMetricControl: some View {
-        AgentBarSegmentedPicker(options: MenuBarMetric.allCases, selection: menuBarMetricBinding, title: copy.metricTitle)
-            .frame(maxWidth: 260)
-            .accessibilityLabel(copy.metric)
-    }
-
-    @ViewBuilder
-    private var providerQuotaSettings: some View {
-        switch provider {
-        case .codex:
-            ForEach(CodexMenuBarQuotaItem.supportedKeys) { key in
-                quotaMenuBarSettingRow(key.label, isEnabled: enabledBinding(for: key),
-                    basis: basisBinding(for: key), displayStyle: displayStyleBinding(for: key))
-            }
-        case .claude:
-            ForEach(ClaudeMenuBarQuotaItem.supportedKeys) { key in
-                quotaMenuBarSettingRow(key.label, isEnabled: claudeEnabledBinding(for: key),
-                    basis: claudeBasisBinding(for: key), displayStyle: claudeDisplayStyleBinding(for: key))
-            }
-        case .antigravity:
-            ForEach(AntigravityQuotaWindow.allCases) { window in
-                quotaMenuBarSettingRow(window.rawValue, isEnabled: antigravityBinding(for: window, \.isEnabled),
-                    basis: antigravityBinding(for: window, \.basis), displayStyle: antigravityBinding(for: window, \.displayStyle))
-                    .help(copy.antigravityQuotaSelectionHelp)
-            }
-        case .grok:
-            quotaMenuBarSettingRow(copy.remainingQuota, isEnabled: showGrokQuotaBinding,
-                basis: grokQuotaBasisBinding, displayStyle: grokDisplayStyleBinding)
-        }
+        MenuBarLayoutEditor(model: model)
     }
 
     private var panelModuleControls: some View {
@@ -658,33 +446,6 @@ struct SettingsView: View {
             ForEach(orderedPanelModules) { module in
                 panelModuleOrderRow(for: module)
             }
-        }
-    }
-
-    private func quotaMenuBarSettingRow(
-        _ title: String, isEnabled: Binding<Bool>, basis: Binding<CodexQuotaPercentBasis>,
-        displayStyle: Binding<MenuBarQuotaDisplayStyle>
-    ) -> some View {
-        settingRow(title, labelWidth: 62) {
-            Button { isEnabled.wrappedValue.toggle() } label: {
-                AgentBarCheckbox(isOn: isEnabled.wrappedValue)
-            }
-            .fixedSize()
-            .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            AgentBarSegmentedPicker(
-                options: CodexQuotaPercentBasis.allCases, selection: basis, title: copy.quotaBasisTitle
-            )
-            .frame(maxWidth: 139)
-            .disabled(!isEnabled.wrappedValue)
-            .accessibilityLabel(title + " · " + copy.quotaBasisTitle(basis.wrappedValue))
-            AgentBarSegmentedPicker(
-                options: MenuBarQuotaDisplayStyle.allCases, selection: displayStyle, title: copy.quotaDisplayStyleTitle
-            )
-            .frame(maxWidth: 139)
-            .disabled(!isEnabled.wrappedValue)
-            .help(copy.quotaDisplayStyleHelp)
-            .accessibilityLabel(title + " · " + copy.quotaDisplayStyleTitle(displayStyle.wrappedValue))
         }
     }
 
@@ -922,86 +683,6 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func quotaItem(for key: CodexQuotaKey) -> CodexMenuBarQuotaItem {
-        model.settings.codexMenuBarQuotaItems.first { $0.key == key } ?? CodexMenuBarQuotaItem(key: key)
-    }
-
-    private func enabledBinding(for key: CodexQuotaKey) -> Binding<Bool> {
-        Binding(
-            get: { quotaItem(for: key).isEnabled },
-            set: { isEnabled in
-                updateQuotaItem(for: key) { item in
-                    item.isEnabled = isEnabled
-                }
-            }
-        )
-    }
-
-    private func basisBinding(for key: CodexQuotaKey) -> Binding<CodexQuotaPercentBasis> {
-        Binding(
-            get: { quotaItem(for: key).basis },
-            set: { basis in
-                updateQuotaItem(for: key) { item in
-                    item.basis = basis
-                }
-            }
-        )
-    }
-
-    private func displayStyleBinding(for key: CodexQuotaKey) -> Binding<MenuBarQuotaDisplayStyle> {
-        Binding(
-            get: { quotaItem(for: key).displayStyle },
-            set: { style in updateQuotaItem(for: key) { $0.displayStyle = style } }
-        )
-    }
-
-    private func claudeQuotaItem(for key: ClaudeQuotaKey) -> ClaudeMenuBarQuotaItem {
-        model.settings.claudeMenuBarQuotaItems.first { $0.key == key } ?? ClaudeMenuBarQuotaItem(key: key)
-    }
-
-    private func claudeEnabledBinding(for key: ClaudeQuotaKey) -> Binding<Bool> {
-        Binding(
-            get: { claudeQuotaItem(for: key).isEnabled },
-            set: { enabled in updateClaudeQuotaItem(for: key) { $0.isEnabled = enabled } }
-        )
-    }
-
-    private func claudeBasisBinding(for key: ClaudeQuotaKey) -> Binding<CodexQuotaPercentBasis> {
-        Binding(
-            get: { claudeQuotaItem(for: key).basis },
-            set: { basis in updateClaudeQuotaItem(for: key) { $0.basis = basis } }
-        )
-    }
-
-    private func claudeDisplayStyleBinding(for key: ClaudeQuotaKey) -> Binding<MenuBarQuotaDisplayStyle> {
-        Binding(
-            get: { claudeQuotaItem(for: key).displayStyle },
-            set: { style in updateClaudeQuotaItem(for: key) { $0.displayStyle = style } }
-        )
-    }
-
-    private func antigravityBinding<Value>(
-        for window: AntigravityQuotaWindow, _ field: WritableKeyPath<AntigravityMenuBarQuotaItem, Value>
-    ) -> Binding<Value> {
-        Binding(
-            get: {
-                let item = model.settings.antigravityMenuBarQuotaItems.first { $0.key == window }
-                return (item ?? AntigravityMenuBarQuotaItem(key: window))[keyPath: field]
-            },
-            set: { value in
-                var items = AntigravityMenuBarQuotaItem.normalized(model.settings.antigravityMenuBarQuotaItems)
-                guard let index = items.firstIndex(where: { $0.key == window }) else { return }
-                let wasEnabled = items[index].isEnabled
-                items[index][keyPath: field] = value
-                model.settings.antigravityMenuBarQuotaItems = items
-                model.persistSettings()
-                if !wasEnabled, items[index].isEnabled {
-                    Task { await model.refreshAntigravityQuota(force: true) }
-                }
-            }
-        )
-    }
-
     private func moduleVisibilityBinding(for module: PanelModule) -> Binding<Bool> {
         Binding(
             get: { model.settings.visiblePanelModules.contains(module) },
@@ -1100,28 +781,6 @@ struct SettingsView: View {
                 saveSettingsFromFields(reloadFields: false)
             }
         }
-    }
-
-    private func updateQuotaItem(
-        for key: CodexQuotaKey,
-        update: (inout CodexMenuBarQuotaItem) -> Void
-    ) {
-        var items = CodexMenuBarQuotaItem.normalized(model.settings.codexMenuBarQuotaItems)
-        guard let index = items.firstIndex(where: { $0.key == key }) else { return }
-        update(&items[index])
-        model.settings.codexMenuBarQuotaItems = items
-        model.persistSettings()
-    }
-
-    private func updateClaudeQuotaItem(
-        for key: ClaudeQuotaKey,
-        update: (inout ClaudeMenuBarQuotaItem) -> Void
-    ) {
-        var items = ClaudeMenuBarQuotaItem.normalized(model.settings.claudeMenuBarQuotaItems)
-        guard let index = items.firstIndex(where: { $0.key == key }) else { return }
-        update(&items[index])
-        model.settings.claudeMenuBarQuotaItems = items
-        model.persistSettings()
     }
 
     private var languageBinding: Binding<AppLanguage> {

@@ -49,6 +49,11 @@ public enum MenuBarQuotaPresentation {
             return result
         }
     }
+
+    public static func deepseekTitle(snapshot: DeepSeekBalanceSnapshot) -> String {
+        let amount = NSDecimalNumber(decimal: snapshot.total).doubleValue
+        return "DeepSeek \(snapshot.currency) \(String(format: "%.2f", amount))"
+    }
 }
 
 public extension MenuBarQuotaDisplayStyle {
@@ -71,12 +76,12 @@ public extension CodexMenuBarQuotaItem {
 }
 
 public extension ClaudeMenuBarQuotaItem {
-    func menuBarTitle(snapshot: ClaudeQuotaSnapshot, now: Date) -> String? {
+    func menuBarTitle(snapshot: ClaudeQuotaSnapshot, now: Date, showsWindowLabel: Bool = true) -> String? {
         guard isEnabled, Self.supportedKeys.contains(key),
               let window = snapshot.windows.first(where: { $0.key == key }),
               !window.isExpired(at: now) else { return nil }
         return displayStyle.title(
-            provider: "Claude", windowLabel: key.label,
+            provider: "Claude", windowLabel: showsWindowLabel ? key.label : nil,
             percent: basis == .used ? window.usedPercent : window.remainingPercent
         )
     }

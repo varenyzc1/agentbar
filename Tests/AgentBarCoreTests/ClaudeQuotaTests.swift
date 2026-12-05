@@ -14,7 +14,7 @@ final class ClaudeQuotaTests: XCTestCase {
         XCTAssertEqual(settings.claudeProxy, NetworkProxySettings())
         XCTAssertEqual(settings.claudeQuotaPercentBasis, .used)
         XCTAssertTrue(settings.claudeMenuBarQuotaItems.allSatisfy { !$0.isEnabled })
-        XCTAssertEqual(settings.visiblePanelModules, [.summary, .codexQuota, .claudeQuota, .antigravityQuota, .heatmap])
+        XCTAssertEqual(settings.visiblePanelModules, [.summary, .codexQuota, .claudeQuota, .antigravityQuota, .deepseekQuota, .heatmap])
         settings.visiblePanelModules.removeAll { $0 == .claudeQuota }
         settings.claudeProxy = NetworkProxySettings(mode: .manual, address: "socks5://127.0.0.1:1080")
         settings.claudeMenuBarQuotaItems[0].isEnabled = true

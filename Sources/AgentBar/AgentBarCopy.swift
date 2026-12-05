@@ -35,6 +35,20 @@ struct AgentBarCopy {
     var moveUp: String { text("Move up", "上移") }
     var moveDown: String { text("Move down", "下移") }
     var dragToReorder: String { text("Drag to reorder", "拖动排序") }
+    var menuBarLogo: String { text("Logo", "图标") }
+    var menuBarLogoHelp: String { text("Show this provider logo before the quota.", "在这个额度前面显示对应图标。") }
+    var menuBarWindowLabelHelp: String { text("Show the 5h or 7d label.", "显示 5h 或 7d。") }
+
+    func menuBarEntryTitle(_ entry: MenuBarEntry) -> String {
+        switch entry {
+        case .codexFiveHour, .codexSevenDay: return "Codex"
+        case .claudeFiveHour, .claudeSevenDay: return "Claude"
+        case .grok: return "Grok"
+        case .antigravityFiveHour, .antigravityWeekly: return "Antigravity"
+        case .deepseek: return "DeepSeek"
+        case .localUsage: return text("Usage", "用量")
+        }
+    }
     var languageLabel: String { text("Language", "语言") }
     var login: String { text("Login", "登录项") }
     var tokenBudget: String { text("Tokens", "Tokens") }
@@ -187,6 +201,8 @@ struct AgentBarCopy {
             return text("Grok quota", "Grok 额度")
         case .antigravityQuota:
             return text("Antigravity quota", "Antigravity 额度")
+        case .deepseekQuota:
+            return text("DeepSeek balance", "DeepSeek 余额")
         case .heatmap:
             return text("365 day heatmap", "365 天热力图")
         }

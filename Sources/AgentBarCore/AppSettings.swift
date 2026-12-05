@@ -86,12 +86,13 @@ public enum PanelModule: String, Codable, CaseIterable, Identifiable, Sendable {
     case claudeQuota
     case grokQuota
     case antigravityQuota
+    case deepseekQuota
     case heatmap
 
     public var id: String { rawValue }
 
     public static let defaults: [PanelModule] = [
-        .summary, .codexQuota, .claudeQuota, .antigravityQuota, .grokQuota,
+        .summary, .codexQuota, .claudeQuota, .antigravityQuota, .grokQuota, .deepseekQuota,
         .details, .trend, .yearlyTrend, .heatmap
     ]
 
@@ -265,6 +266,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var estimatedOutputCostPerMillion: Double
     public var launchAtLogin: Bool
     public var language: AppLanguage
+    public var menuBarLayout: [MenuBarEntryLayout]
+    public var deepseekMenuBarShowsQuota: Bool
+    public var deepseekMenuBarDisplayStyle: MenuBarQuotaDisplayStyle
 
     public init(
         menuBarMetric: MenuBarMetric = .usedTokens,
@@ -280,7 +284,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         claudeMenuBarQuotaItems: [ClaudeMenuBarQuotaItem] = ClaudeMenuBarQuotaItem.defaults,
         claudeProxy: NetworkProxySettings = .init(),
         visiblePanelModules: [PanelModule] = PanelModule.defaults,
-        panelModuleLayoutVersion: Int = 4,
+        panelModuleLayoutVersion: Int = 5,
         refreshIntervalMinutes: Int = 30,
         codexRefreshIntervalSeconds: Int = 300,
         monthlyTokenBudget: Int? = nil,
@@ -293,7 +297,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         estimatedInputCostPerMillion: Double = 0,
         estimatedOutputCostPerMillion: Double = 0,
         launchAtLogin: Bool = false,
-        language: AppLanguage = .english
+        language: AppLanguage = .english,
+        menuBarLayout: [MenuBarEntryLayout] = MenuBarEntryLayout.defaults,
+        deepseekMenuBarShowsQuota: Bool = false,
+        deepseekMenuBarDisplayStyle: MenuBarQuotaDisplayStyle = .detailed
     ) {
         self.menuBarMetric = menuBarMetric
         self.codexMenuBarMode = codexMenuBarMode
@@ -322,6 +329,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.estimatedOutputCostPerMillion = estimatedOutputCostPerMillion
         self.launchAtLogin = launchAtLogin
         self.language = language
+        self.menuBarLayout = MenuBarEntryLayout.normalized(menuBarLayout)
+        self.deepseekMenuBarShowsQuota = deepseekMenuBarShowsQuota
+        self.deepseekMenuBarDisplayStyle = deepseekMenuBarDisplayStyle
     }
 
     public var timeZone: TimeZone {
@@ -336,7 +346,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         copy.antigravityMenuBarQuotaItems = AntigravityMenuBarQuotaItem.normalized(copy.antigravityMenuBarQuotaItems)
         copy.claudeMenuBarQuotaItems = ClaudeMenuBarQuotaItem.normalized(copy.claudeMenuBarQuotaItems)
         copy.visiblePanelModules = PanelModule.normalized(copy.visiblePanelModules)
-        copy.panelModuleLayoutVersion = max(4, copy.panelModuleLayoutVersion)
+        copy.panelModuleLayoutVersion = max(5, copy.panelModuleLayoutVersion)
+        copy.menuBarLayout = MenuBarEntryLayout.normalized(copy.menuBarLayout)
         copy.projectIDs = copy.projectIDs.cleanedIdentifiers()
         copy.apiKeyIDs = copy.apiKeyIDs.cleanedIdentifiers()
         copy.modelIDs = copy.modelIDs.cleanedIdentifiers()
@@ -380,9 +391,42 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case estimatedOutputCostPerMillion
         case launchAtLogin
         case language
+        case menuBarLayout
+        case deepseekMenuBarShowsQuota
+        case deepseekMenuBarDisplayStyle
     }
 
     private enum LegacyCodingKeys: String, CodingKey { case claudeMenuBarShowsQuota }
+
+
+    private static func decodedMenuBarLayout(
+        from container: KeyedDecodingContainer<CodingKeys>,
+        showCodexLabels: Bool
+    ) throws -> [MenuBarEntryLayout] {
+        struct Stored: Decodable {
+            var entry: MenuBarEntry
+            var showsLogo: Bool?
+            var showsWindowLabel: Bool?
+        }
+        guard let stored = try container.decodeIfPresent([Stored].self, forKey: .menuBarLayout) else {
+            return MenuBarEntryLayout.defaults.map { item in
+                var copy = item
+                if item.entry.providerGroup == "codex" {
+                    copy.showsWindowLabel = showCodexLabels
+                }
+                return copy
+            }
+        }
+        return stored.map { item in
+            var layout = MenuBarEntryLayout(entry: item.entry, showsLogo: item.showsLogo ?? false)
+            if let showsWindowLabel = item.showsWindowLabel {
+                layout.showsWindowLabel = showsWindowLabel
+            } else if item.entry.providerGroup == "codex" {
+                layout.showsWindowLabel = showCodexLabels
+            }
+            return layout
+        }
+    }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -413,9 +457,20 @@ public struct AppSettings: Codable, Equatable, Sendable {
            let index = visiblePanelModules.lastIndex(where: { [.codexQuota, .claudeQuota, .grokQuota].contains($0) }) {
             visiblePanelModules.insert(.antigravityQuota, at: index + 1)
         }
-        if storedLayoutVersion < 4, PanelModule.normalized(visiblePanelModules) == PanelModule.allCases {
-            visiblePanelModules = PanelModule.defaults
+        if storedLayoutVersion < 4 {
+            let modulesBeforeDeepSeek = PanelModule.allCases.filter { $0 != .deepseekQuota }
+            if PanelModule.normalized(visiblePanelModules) == modulesBeforeDeepSeek {
+                visiblePanelModules = PanelModule.defaults
+            }
         }
+        if storedLayoutVersion < 5, !visiblePanelModules.contains(.deepseekQuota),
+           let index = visiblePanelModules.lastIndex(where: { [.codexQuota, .claudeQuota, .grokQuota, .antigravityQuota].contains($0) }) {
+            visiblePanelModules.insert(.deepseekQuota, at: index + 1)
+        }
+
+        let showCodexLabels = try container.decodeIfPresent(Bool.self, forKey: .codexMenuBarShowsQuotaLabels) ?? true
+        let menuBarLayout = try Self.decodedMenuBarLayout(from: container, showCodexLabels: showCodexLabels)
+
         self.init(
             menuBarMetric: try container.decodeIfPresent(MenuBarMetric.self, forKey: .menuBarMetric) ?? .usedTokens,
             codexMenuBarMode: try container.decodeIfPresent(CodexMenuBarMode.self, forKey: .codexMenuBarMode) ?? .plan,
@@ -430,7 +485,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             claudeMenuBarQuotaItems: claudeItems,
             claudeProxy: try container.decodeIfPresent(NetworkProxySettings.self, forKey: .claudeProxy) ?? .init(),
             visiblePanelModules: visiblePanelModules,
-            panelModuleLayoutVersion: max(4, storedLayoutVersion),
+            panelModuleLayoutVersion: max(5, storedLayoutVersion),
             refreshIntervalMinutes: try container.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes) ?? 30,
             codexRefreshIntervalSeconds: try container.decodeIfPresent(Int.self, forKey: .codexRefreshIntervalSeconds) ?? 300,
             monthlyTokenBudget: try container.decodeIfPresent(Int.self, forKey: .monthlyTokenBudget),
@@ -443,7 +498,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
             estimatedInputCostPerMillion: try container.decodeIfPresent(Double.self, forKey: .estimatedInputCostPerMillion) ?? 0,
             estimatedOutputCostPerMillion: try container.decodeIfPresent(Double.self, forKey: .estimatedOutputCostPerMillion) ?? 0,
             launchAtLogin: try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false,
-            language: try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .english
+            language: try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .english,
+            menuBarLayout: menuBarLayout,
+            deepseekMenuBarShowsQuota: try container.decodeIfPresent(Bool.self, forKey: .deepseekMenuBarShowsQuota) ?? false,
+            deepseekMenuBarDisplayStyle: try container.decodeIfPresent(MenuBarQuotaDisplayStyle.self, forKey: .deepseekMenuBarDisplayStyle) ?? .detailed
         )
     }
 }

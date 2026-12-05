@@ -15,7 +15,7 @@ public struct UsageScanResult: Equatable, Sendable {
 }
 
 public final class UsageScanner: @unchecked Sendable {
-    private static let scanCacheVersion = "4"
+    private static let scanCacheVersion = "5"
 
     private let database: UsageDatabase
     private let parsers: [ProviderParser]
@@ -35,7 +35,8 @@ public final class UsageScanner: @unchecked Sendable {
             CodexSessionParser(),
             GeminiCLIParser(),
             GrokBuildParser(),
-            AntigravityUsageParser()
+            AntigravityUsageParser(),
+            DeepSeekHarnessUsageParser()
         ]
         self.fileManager = fileManager
         self.logger = logger ?? UsageScannerLogger.defaultLogger()
@@ -51,15 +52,15 @@ public final class UsageScanner: @unchecked Sendable {
         )
 
         var result = UsageScanResult()
-        var addDeltaEntries: [TokenEntry] = []
-        var maxSnapshotEntries: [TokenEntry] = []
-        var cacheUpdates: [(path: String, source: String, size: Int64, mtimeNS: Int64, parserStateJSON: String)] = []
 
         for parser in parsers {
             if let antigravity = parser as? AntigravityUsageParser {
                 try scanAntigravity(antigravity, result: &result)
                 continue
             }
+            var addDeltaEntries: [TokenEntry] = []
+            var maxSnapshotEntries: [TokenEntry] = []
+            var cacheUpdates: [(path: String, source: String, size: Int64, mtimeNS: Int64, parserStateJSON: String)] = []
             for fileURL in candidateFiles(for: parser) {
                 do {
                     let attrs = try fileManager.attributesOfItem(atPath: fileURL.path)
@@ -98,19 +99,17 @@ public final class UsageScanner: @unchecked Sendable {
                     logger.log("Failed to scan \(fileURL.path): \(error.localizedDescription)")
                 }
             }
-        }
-
-        result.writtenBuckets += try database.ingest(entries: addDeltaEntries, strategy: .addDelta)
-        result.writtenBuckets += try database.ingest(entries: maxSnapshotEntries, strategy: .maxSnapshot)
-
-        for update in cacheUpdates {
-            try database.upsertScanFile(
-                path: update.path,
-                source: update.source,
-                size: update.size,
-                mtimeNS: update.mtimeNS,
-                parserStateJSON: update.parserStateJSON
-            )
+            result.writtenBuckets += try database.ingest(entries: addDeltaEntries, strategy: .addDelta)
+            result.writtenBuckets += try database.ingest(entries: maxSnapshotEntries, strategy: .maxSnapshot)
+            for update in cacheUpdates {
+                try database.upsertScanFile(
+                    path: update.path,
+                    source: update.source,
+                    size: update.size,
+                    mtimeNS: update.mtimeNS,
+                    parserStateJSON: update.parserStateJSON
+                )
+            }
         }
 
         return result

@@ -130,7 +130,7 @@ final class AntigravityTests: XCTestCase {
         let settings = try JSONDecoder().decode(AppSettings.self, from: Data(
             #"{"panelModuleLayoutVersion":2,"visiblePanelModules":["summary","grokQuota","heatmap"]}"#.utf8
         ))
-        XCTAssertEqual(settings.visiblePanelModules, [.summary, .grokQuota, .antigravityQuota, .heatmap])
+        XCTAssertEqual(settings.visiblePanelModules, [.summary, .grokQuota, .antigravityQuota, .deepseekQuota, .heatmap])
         var hidden = settings
         hidden.visiblePanelModules.removeAll { $0 == .antigravityQuota }
         XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(hidden)), hidden)

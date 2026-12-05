@@ -56,6 +56,8 @@ public enum ModelPricingCatalog {
         ModelPricing(pattern: "grok-4.20", family: "xai", inputPerMTok: 1.25, outputPerMTok: 2.50, cacheReadPerMTok: 0.20, cacheCreationPerMTok: 1.25, reasoningPerMTok: 2.50),
         ModelPricing(pattern: "grok-code-fast-1", family: "xai", inputPerMTok: 1.25, outputPerMTok: 2.50, cacheReadPerMTok: 0.20, cacheCreationPerMTok: 1.25, reasoningPerMTok: 2.50),
         ModelPricing(pattern: "grok-3", family: "xai", inputPerMTok: 1.25, outputPerMTok: 2.50, cacheReadPerMTok: 0.20, cacheCreationPerMTok: 1.25, reasoningPerMTok: 2.50),
+        ModelPricing(pattern: "deepseek-flash", family: "deepseek", inputPerMTok: 0.28, outputPerMTok: 1.11, cacheReadPerMTok: 0.006, reasoningPerMTok: 1.11),
+        ModelPricing(pattern: "deepseek-v4-pro", family: "deepseek", inputPerMTok: 1.25, outputPerMTok: 3.75, cacheReadPerMTok: 0.042, reasoningPerMTok: 3.75),
         ModelPricing(pattern: "deepseek-v3", family: "deepseek", inputPerMTok: 0.27, outputPerMTok: 1.10, reasoningPerMTok: 1.10),
         ModelPricing(pattern: "deepseek-r1", family: "deepseek", inputPerMTok: 0.55, outputPerMTok: 2.19, reasoningPerMTok: 2.19)
     ]

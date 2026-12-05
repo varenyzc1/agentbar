@@ -333,11 +333,11 @@ final class CodexQuotaTests: XCTestCase {
         """.utf8)
         let updated = try decoder.decode(AppSettings.self, from: oldDefault)
         XCTAssertEqual(updated.visiblePanelModules, PanelModule.defaults)
-        XCTAssertEqual(updated.panelModuleLayoutVersion, 4)
+        XCTAssertEqual(updated.panelModuleLayoutVersion, 5)
         XCTAssertEqual(PanelModule.defaults.prefix(5), [.summary, .codexQuota, .claudeQuota, .antigravityQuota, .grokQuota])
 
         let custom = Data(#"{"panelModuleLayoutVersion":3,"visiblePanelModules":["trend","summary","grokQuota"]}"#.utf8)
-        XCTAssertEqual(try decoder.decode(AppSettings.self, from: custom).visiblePanelModules, [.trend, .summary, .grokQuota])
+        XCTAssertEqual(try decoder.decode(AppSettings.self, from: custom).visiblePanelModules, [.trend, .summary, .grokQuota, .deepseekQuota])
     }
 
     func testSettingsMigratesYearlyTrendIntoLegacyPanelLayoutOnce() throws {
@@ -345,7 +345,7 @@ final class CodexQuotaTests: XCTestCase {
         let migrated = try JSONDecoder().decode(AppSettings.self, from: Data(legacy.utf8))
 
         XCTAssertEqual(migrated.visiblePanelModules, [.summary, .trend, .yearlyTrend, .heatmap])
-        XCTAssertEqual(migrated.panelModuleLayoutVersion, 4)
+        XCTAssertEqual(migrated.panelModuleLayoutVersion, 5)
 
         var hidden = migrated
         hidden.visiblePanelModules.removeAll { $0 == .yearlyTrend }

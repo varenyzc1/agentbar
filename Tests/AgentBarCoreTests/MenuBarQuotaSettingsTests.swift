@@ -203,6 +203,68 @@ final class MenuBarQuotaSettingsTests: XCTestCase {
         XCTAssertEqual(MenuBarQuotaPresentation.claudeTitles(items: claudeItems, snapshot: claudeSnapshot, now: now.addingTimeInterval(3600)), ["Claude 7d 60%"])
     }
 
+    func testMenuBarLayoutKeepsDeepSeekHiddenAndRoundTripsOrderAndLogos() throws {
+        let settings = try decode("{}")
+        XCTAssertFalse(settings.deepseekMenuBarShowsQuota)
+        XCTAssertEqual(settings.menuBarLayout, MenuBarEntryLayout.defaults)
+        XCTAssertFalse(settings.menuBarLayout.contains { $0.showsLogo })
+
+        var reordered = settings
+        reordered.menuBarLayout = MenuBarLayoutPresentation.moved(reordered.menuBarLayout, from: 0, to: 2)
+        reordered.menuBarLayout[0].showsLogo = true
+        reordered.deepseekMenuBarShowsQuota = true
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(reordered))
+        XCTAssertEqual(
+            Array(decoded.menuBarLayout.map(\.entry).prefix(4)),
+            [.claudeFiveHour, .claudeSevenDay, .codexFiveHour, .codexSevenDay]
+        )
+        XCTAssertTrue(decoded.menuBarLayout.first { $0.entry == .codexFiveHour }?.showsLogo == true)
+        XCTAssertFalse(decoded.menuBarLayout.contains { $0.entry == .codexSevenDay && $0.showsLogo })
+        XCTAssertTrue(decoded.deepseekMenuBarShowsQuota)
+    }
+
+    func testMenuBarPiecesKeepProviderGroupsTogetherAndAttachLogos() {
+        let pieces = MenuBarLayoutPresentation.pieces([
+            (.codexFiveHour, "5h 10%", false),
+            (.codexSevenDay, "7d 20%", true),
+            (.deepseek, "CNY 1.00", true),
+            (.localUsage, "12k", true)
+        ])
+        XCTAssertEqual(pieces.map(\.text), ["5h 10%", "7d 20%", "CNY 1.00", "12k"])
+        XCTAssertEqual(pieces.map(\.startsGroup), [true, false, true, true])
+        XCTAssertEqual(pieces.map(\.showsLogo), [false, true, true, false])
+        XCTAssertEqual(MenuBarLayoutPresentation.title(pieces), "5h 10% 7d 20% · CNY 1.00 · 12k")
+    }
+
+    func testMenuBarLayoutFillsMissingEntriesWithoutDuplicatingThem() {
+        let layouts = MenuBarEntryLayout.normalized([
+            .init(entry: .grok, showsLogo: true),
+            .init(entry: .grok, showsLogo: false),
+            .init(entry: .localUsage, showsLogo: true)
+        ])
+        XCTAssertEqual(layouts.map(\.entry).first, .grok)
+        XCTAssertEqual(layouts.filter { $0.entry == .grok }.count, 1)
+        XCTAssertTrue(layouts.first?.showsLogo == true)
+        XCTAssertFalse(layouts.contains { $0.entry == .localUsage && $0.showsLogo })
+        XCTAssertEqual(Set(layouts.map(\.entry)), Set(MenuBarEntry.allCases))
+    }
+
+    func testMenuBarLayoutKeepsFiveHourAndSevenDayTogether() {
+        let split = MenuBarEntryLayout.normalized([
+            .init(entry: .codexSevenDay, showsLogo: true, showsWindowLabel: false),
+            .init(entry: .grok),
+            .init(entry: .codexFiveHour, showsLogo: false, showsWindowLabel: true)
+        ])
+        XCTAssertEqual(
+            Array(split.map(\.entry).prefix(4)),
+            [.grok, .codexFiveHour, .codexSevenDay, .claudeFiveHour]
+        )
+        XCTAssertEqual(split.first { $0.entry == .codexFiveHour }?.showsLogo, true)
+        XCTAssertEqual(split.first { $0.entry == .codexSevenDay }?.showsLogo, false)
+        XCTAssertEqual(split.first { $0.entry == .codexFiveHour }?.showsWindowLabel, true)
+        XCTAssertEqual(split.first { $0.entry == .codexSevenDay }?.showsWindowLabel, false)
+    }
+
     private var codexSnapshot: CodexQuotaSnapshot {
         CodexQuotaSnapshot(planType: "pro", windows: [
             .init(key: .fiveHour, usedPercent: 25, resetsAt: now.addingTimeInterval(3600), limitWindowSeconds: 18000, now: now),

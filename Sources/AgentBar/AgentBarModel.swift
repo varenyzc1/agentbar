@@ -72,6 +72,7 @@ final class AgentBarModel: ObservableObject {
     @Published var grokQuotaState: GrokQuotaCardState = .loading
     @Published var grokQuotaRefreshFailure: String?
     @Published private(set) var antigravityQuotaState: AntigravityQuotaCardState = .loading
+    @Published private(set) var deepseekBalanceState: DeepSeekBalanceCardState = .loading
     @Published var claudeQuotaState: ClaudeQuotaCardState = .loading
     @Published var claudeQuotaRefreshFailure: String?
     @Published var isRefreshingClaudeQuota = false
@@ -90,6 +91,8 @@ final class AgentBarModel: ObservableObject {
     private let grokQuotaCacheStore: GrokQuotaCacheStore
     private let fetchAntigravityQuota: @Sendable () async throws -> AntigravityQuotaSnapshot
     private let antigravityQuotaCacheStore: AntigravityQuotaCacheStore
+    private let fetchDeepSeekBalance: @Sendable () async throws -> DeepSeekBalanceSnapshot
+    private let deepseekBalanceCacheStore: DeepSeekBalanceCacheStore
     private var lastAntigravityAttempt: Date?
     private var isRefreshingAntigravityQuota = false
     private let claudeAuthLoader: ClaudeAuthLoader
@@ -134,6 +137,10 @@ final class AgentBarModel: ObservableObject {
             try await AntigravityQuotaClient().fetch()
         },
         antigravityQuotaCacheStore: AntigravityQuotaCacheStore = AntigravityQuotaCacheStore(),
+        fetchDeepSeekBalance: @escaping @Sendable () async throws -> DeepSeekBalanceSnapshot = {
+            try await DeepSeekBalanceClient().fetch()
+        },
+        deepseekBalanceCacheStore: DeepSeekBalanceCacheStore = DeepSeekBalanceCacheStore(),
         claudeAuthLoader: ClaudeAuthLoader = ClaudeAuthLoader(),
         claudeQuotaClient: ClaudeQuotaClient = ClaudeQuotaClient(),
         claudeEgressIPClient: ClaudeEgressIPClient = ClaudeEgressIPClient(),
@@ -154,6 +161,8 @@ final class AgentBarModel: ObservableObject {
         self.grokQuotaCacheStore = grokQuotaCacheStore
         self.fetchAntigravityQuota = fetchAntigravityQuota
         self.antigravityQuotaCacheStore = antigravityQuotaCacheStore
+        self.fetchDeepSeekBalance = fetchDeepSeekBalance
+        self.deepseekBalanceCacheStore = deepseekBalanceCacheStore
         self.claudeAuthLoader = claudeAuthLoader
         self.claudeQuotaClient = claudeQuotaClient
         self.claudeEgressIPClient = claudeEgressIPClient
@@ -182,6 +191,9 @@ final class AgentBarModel: ObservableObject {
         loadCachedGrokQuota()
         if let snapshot = try? antigravityQuotaCacheStore.load() {
             antigravityQuotaState = .ready(snapshot, isStale: true)
+        }
+        if let snapshot = try? deepseekBalanceCacheStore.load() {
+            deepseekBalanceState = .ready(snapshot, isStale: true)
         }
         claudeStatuslineInstalled = ClaudeStatuslineInstaller(store: claudeStatuslineStore).isInstalled
         if startsBackgroundTasks {
@@ -242,6 +254,7 @@ final class AgentBarModel: ObservableObject {
             await refreshLocalUsage(currentDate: currentDate)
         }
         async let antigravity: Void = refreshAntigravityQuota(force: force || !honorsCodexRefreshInterval)
+        async let deepseek: Void = refreshDeepSeekBalance(force: force || !honorsCodexRefreshInterval)
         await refreshCodexQuota(
             force: force,
             currentDate: currentDate,
@@ -255,6 +268,7 @@ final class AgentBarModel: ObservableObject {
         await refreshClaudeQuotaLocally()
         await refreshResetCredits(updatesStatus: false)
         await antigravity
+        await deepseek
         isRefreshing = false
     }
 
@@ -440,7 +454,7 @@ final class AgentBarModel: ObservableObject {
     }
 
     private var showsAntigravityInMenuBar: Bool {
-        settings.codexMenuBarMode == .plan && settings.antigravityMenuBarQuotaItems.contains(where: \.isEnabled)
+        settings.antigravityMenuBarQuotaItems.contains(where: \.isEnabled)
     }
 
     func refreshAntigravityQuota(force: Bool = false) async {
@@ -467,6 +481,37 @@ final class AgentBarModel: ObservableObject {
                 antigravityQuotaState = .ready(snapshot, isStale: true)
             } else {
                 antigravityQuotaState = .unavailable
+            }
+        }
+    }
+
+    private var lastDeepSeekAttempt: Date?
+    private var isRefreshingDeepSeekBalance = false
+
+    func refreshDeepSeekBalance(force: Bool = false) async {
+        guard !isRefreshingDeepSeekBalance,
+              settings.visiblePanelModules.contains(.deepseekQuota) || settings.deepseekMenuBarShowsQuota else { return }
+        let currentDate = now()
+        if !force, let lastDeepSeekAttempt,
+           currentDate.timeIntervalSince(lastDeepSeekAttempt) < TimeInterval(settings.sanitized.codexRefreshIntervalSeconds) {
+            return
+        }
+        isRefreshingDeepSeekBalance = true
+        defer { isRefreshingDeepSeekBalance = false }
+        lastDeepSeekAttempt = currentDate
+        do {
+            let snapshot = try await fetchDeepSeekBalance()
+            deepseekBalanceState = .ready(snapshot, isStale: false)
+            try? deepseekBalanceCacheStore.save(snapshot)
+        } catch DeepSeekBalanceError.notConfigured {
+            deepseekBalanceState = .notConfigured
+        } catch is CancellationError {
+            lastDeepSeekAttempt = nil
+        } catch {
+            if case let .ready(snapshot, _) = deepseekBalanceState {
+                deepseekBalanceState = .ready(snapshot, isStale: true)
+            } else {
+                deepseekBalanceState = .unavailable
             }
         }
     }
@@ -857,45 +902,66 @@ final class AgentBarModel: ObservableObject {
     }
 
     var menuBarTitle: String {
-        switch settings.codexMenuBarMode {
-        case .iconOnly:
-            return localUsageMenuBarTitle
-        case .alerts:
-            guard case let .ready(snapshot, _) = quotaState else { return "" }
-            let count = snapshot.warningCount
-            return count > 0 ? limitedTitle("\(count)⚠") : ""
-        case .plan:
-            var groups: [[String]] = []
-            if case let .ready(snapshot, _) = quotaState {
-                groups.append(MenuBarQuotaPresentation.codexTitles(
-                    items: settings.sanitized.codexMenuBarQuotaItems, snapshot: snapshot,
-                    showsWindowLabel: settings.codexMenuBarShowsQuotaLabels
-                ))
+        let title = MenuBarLayoutPresentation.title(menuBarPieces())
+        guard !title.isEmpty else {
+            if case .ready = quotaState { return localUsageMenuBarTitle }
+            return "--"
+        }
+        return title
+    }
+
+    func menuBarPieces(layouts: [MenuBarEntryLayout]? = nil, includePlaceholders: Bool = false) -> [MenuBarPiece] {
+        let ordered = MenuBarEntryLayout.normalized(layouts ?? settings.menuBarLayout)
+        var items: [(entry: MenuBarEntry, text: String, showsLogo: Bool)] = []
+        var index = 0
+        while index < ordered.count {
+            let layout = ordered[index]
+            if layout.entry.isMergedSecondary {
+                index += 1
+                continue
             }
-            if case let .ready(snapshot, _) = claudeQuotaState {
-                let currentDate = now()
-                groups.append(MenuBarQuotaPresentation.claudeTitles(
-                    items: settings.sanitized.claudeMenuBarQuotaItems, snapshot: snapshot, now: currentDate
-                ))
+            if let companion = layout.entry.mergedCompanion,
+               index + 1 < ordered.count,
+               ordered[index + 1].entry == companion {
+                if let rendered = mergedMenuBarText(
+                    primary: layout, secondary: ordered[index + 1], includePlaceholder: includePlaceholders
+                ) {
+                    items.append((layout.entry, rendered, layout.showsLogo))
+                }
+                index += 2
+                continue
             }
-            if settings.grokMenuBarShowsQuota,
-               case let .ready(snapshot, _) = grokQuotaState {
-                groups.append([grokMenuBarPart(snapshot: snapshot)])
+            if let rendered = menuBarText(
+                for: layout.entry, suppressProviderName: false, includePlaceholder: includePlaceholders,
+                showsWindowLabel: layout.showsWindowLabel
+            ) {
+                items.append((layout.entry, rendered, layout.showsLogo))
             }
-            if showsAntigravityInMenuBar, case let .ready(snapshot, _) = antigravityQuotaState {
-                groups.append(MenuBarQuotaPresentation.antigravityTitles(
-                    items: settings.antigravityMenuBarQuotaItems, snapshot: snapshot, now: now()
-                ))
-            }
-            if settings.codexMenuBarShowsLocalUsage {
-                groups.append([labeledLocalUsageMenuBarTitle])
-            }
-            let title = MenuBarQuotaPresentation.title(groups: groups)
-            guard !title.isEmpty else {
-                if case .ready = quotaState { return localUsageMenuBarTitle }
-                return "--"
-            }
-            return title
+            index += 1
+        }
+        return MenuBarLayoutPresentation.pieces(items)
+    }
+
+    private func mergedMenuBarText(
+        primary: MenuBarEntryLayout, secondary: MenuBarEntryLayout, includePlaceholder: Bool
+    ) -> String? {
+        let first = menuBarText(
+            for: primary.entry, suppressProviderName: false, includePlaceholder: includePlaceholder,
+            showsWindowLabel: primary.showsWindowLabel
+        )
+        let second = menuBarText(
+            for: secondary.entry, suppressProviderName: first != nil, includePlaceholder: includePlaceholder,
+            showsWindowLabel: secondary.showsWindowLabel
+        )
+        switch (first, second) {
+        case let (leading?, trailing?):
+            return "\(leading) \(trailing)"
+        case let (leading?, nil):
+            return leading
+        case let (nil, trailing?):
+            return trailing
+        case (nil, nil):
+            return nil
         }
     }
 
@@ -918,6 +984,9 @@ final class AgentBarModel: ObservableObject {
         }
         if showsAntigravityInMenuBar {
             lines.append(contentsOf: antigravityTooltipLines(now: currentDate, copy: copy))
+        }
+        if settings.deepseekMenuBarShowsQuota, case let .ready(snapshot, _) = deepseekBalanceState {
+            lines.append(MenuBarQuotaPresentation.deepseekTitle(snapshot: snapshot))
         }
         lines.append(contentsOf: [
             "\(copy.today)    \(AgentBarFormatters.compactTokens(usageSummary.today.totalTokens)) tokens · \(AgentBarFormatters.usd(usageSummary.today.costUSD)) · \(todayModel)",
@@ -1115,6 +1184,108 @@ final class AgentBarModel: ObservableObject {
 
     private func grokMenuBarPart(snapshot: GrokQuotaSnapshot) -> String {
         settings.grokMenuBarDisplayStyle.title(provider: "Grok", percent: grokQuotaPercent(snapshot))
+    }
+
+    private func menuBarText(for entry: MenuBarEntry, suppressProviderName: Bool, includePlaceholder: Bool, showsWindowLabel: Bool) -> String? {
+        switch entry {
+        case .codexFiveHour:
+            return codexMenuBarText(key: .fiveHour, suppressProviderName: suppressProviderName, includePlaceholder: includePlaceholder, showsWindowLabel: showsWindowLabel)
+        case .codexSevenDay:
+            return codexMenuBarText(key: .sevenDay, suppressProviderName: suppressProviderName, includePlaceholder: includePlaceholder, showsWindowLabel: showsWindowLabel)
+        case .claudeFiveHour:
+            return claudeMenuBarText(key: .fiveHour, suppressProviderName: suppressProviderName, includePlaceholder: includePlaceholder, showsWindowLabel: showsWindowLabel)
+        case .claudeSevenDay:
+            return claudeMenuBarText(key: .sevenDay, suppressProviderName: suppressProviderName, includePlaceholder: includePlaceholder, showsWindowLabel: showsWindowLabel)
+        case .grok:
+            guard settings.grokMenuBarShowsQuota else { return nil }
+            let style: MenuBarQuotaDisplayStyle = suppressProviderName ? .compact : settings.grokMenuBarDisplayStyle
+            if case let .ready(snapshot, _) = grokQuotaState {
+                return style.title(provider: "Grok", percent: grokQuotaPercent(snapshot))
+            }
+            return includePlaceholder ? menuBarFallback(provider: "Grok", window: nil, style: style) : nil
+        case .antigravityFiveHour:
+            return antigravityMenuBarText(key: .fiveHour, suppressProviderName: suppressProviderName, includePlaceholder: includePlaceholder, showsWindowLabel: showsWindowLabel)
+        case .antigravityWeekly:
+            return antigravityMenuBarText(key: .weekly, suppressProviderName: suppressProviderName, includePlaceholder: includePlaceholder, showsWindowLabel: showsWindowLabel)
+        case .deepseek:
+            guard settings.deepseekMenuBarShowsQuota else { return nil }
+            let style: MenuBarQuotaDisplayStyle = suppressProviderName ? .compact : settings.deepseekMenuBarDisplayStyle
+            if case let .ready(snapshot, _) = deepseekBalanceState {
+                let amount = NSDecimalNumber(decimal: snapshot.total).doubleValue
+                let value = "\(snapshot.currency) \(String(format: "%.2f", amount))"
+                return style == .compact ? value : "DeepSeek \(value)"
+            }
+            return includePlaceholder ? menuBarFallback(provider: "DeepSeek", window: nil, style: style) : nil
+        case .localUsage:
+            return settings.codexMenuBarShowsLocalUsage ? labeledLocalUsageMenuBarTitle : nil
+        }
+    }
+
+    private func codexMenuBarItem(_ key: CodexQuotaKey) -> CodexMenuBarQuotaItem {
+        settings.sanitized.codexMenuBarQuotaItems.first { $0.key == key } ?? CodexMenuBarQuotaItem(key: key)
+    }
+
+    private func claudeMenuBarItem(_ key: ClaudeQuotaKey) -> ClaudeMenuBarQuotaItem {
+        settings.sanitized.claudeMenuBarQuotaItems.first { $0.key == key } ?? ClaudeMenuBarQuotaItem(key: key)
+    }
+
+    private func antigravityMenuBarItem(_ key: AntigravityQuotaWindow) -> AntigravityMenuBarQuotaItem {
+        settings.sanitized.antigravityMenuBarQuotaItems.first { $0.key == key } ?? AntigravityMenuBarQuotaItem(key: key)
+    }
+
+    private func codexMenuBarText(key: CodexQuotaKey, suppressProviderName: Bool, includePlaceholder: Bool, showsWindowLabel: Bool) -> String? {
+        var item = codexMenuBarItem(key)
+        guard item.isEnabled else { return nil }
+        if suppressProviderName { item.displayStyle = .compact }
+        if case let .ready(snapshot, _) = quotaState,
+           let title = item.menuBarTitle(snapshot: snapshot, showsWindowLabel: showsWindowLabel) {
+            return title
+        }
+        guard includePlaceholder else { return nil }
+        return menuBarFallback(
+            provider: "Codex",
+            window: showsWindowLabel ? key.label : nil,
+            style: item.displayStyle
+        )
+    }
+
+    private func claudeMenuBarText(key: ClaudeQuotaKey, suppressProviderName: Bool, includePlaceholder: Bool, showsWindowLabel: Bool) -> String? {
+        var item = claudeMenuBarItem(key)
+        guard item.isEnabled else { return nil }
+        if suppressProviderName { item.displayStyle = .compact }
+        if case let .ready(snapshot, _) = claudeQuotaState,
+           let title = item.menuBarTitle(snapshot: snapshot, now: now(), showsWindowLabel: showsWindowLabel) {
+            return title
+        }
+        guard includePlaceholder else { return nil }
+        return menuBarFallback(provider: "Claude", window: showsWindowLabel ? key.label : nil, style: item.displayStyle)
+    }
+
+    private func antigravityMenuBarText(key: AntigravityQuotaWindow, suppressProviderName: Bool, includePlaceholder: Bool, showsWindowLabel: Bool) -> String? {
+        var item = antigravityMenuBarItem(key)
+        guard item.isEnabled else { return nil }
+        if suppressProviderName { item.displayStyle = .compact }
+        if case let .ready(snapshot, _) = antigravityQuotaState,
+           let reading = snapshot.mostConstrainedBucket(for: key, now: now()) {
+            return item.displayStyle.title(
+                provider: "Antigravity", windowLabel: showsWindowLabel ? item.key.rawValue : nil,
+                percent: item.percent(remainingFraction: reading.remainingFraction)
+            )
+        }
+        guard includePlaceholder else { return nil }
+        return menuBarFallback(provider: "Antigravity", window: showsWindowLabel ? key.rawValue : nil, style: item.displayStyle)
+    }
+
+    private func menuBarFallback(provider: String, window: String?, style: MenuBarQuotaDisplayStyle) -> String {
+        var parts: [String] = []
+        if style == .detailed { parts.append(provider) }
+        if let window, !window.isEmpty { parts.append(window) }
+        parts.append("--")
+        return parts.joined(separator: " ")
+    }
+
+    func refreshGrokQuotaNow() async {
+        await refreshGrokQuota(force: true, currentDate: now(), honorsRefreshInterval: false)
     }
 
     private func grokQuotaPercent(_ snapshot: GrokQuotaSnapshot) -> Double {

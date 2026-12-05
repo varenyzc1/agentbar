@@ -46,7 +46,7 @@ final class AntigravityQuotaModelTests: XCTestCase {
         XCTAssertEqual(model.menuBarTitle, "Antigravity 7d 80%")
         XCTAssertEqual(makeModel().antigravityQuotaState, .ready(snapshot, isStale: true))
 
-        model.settings.codexMenuBarMode = .alerts
+        model.settings.antigravityMenuBarQuotaItems = [.init(key: .weekly, isEnabled: false)]
         XCTAssertFalse(model.menuBarTitle.contains("Antigravity"))
         XCTAssertFalse(model.menuBarTooltip.contains("Gemini Models"))
     }

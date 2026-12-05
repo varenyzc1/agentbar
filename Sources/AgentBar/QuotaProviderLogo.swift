@@ -4,6 +4,7 @@ import SwiftUI
 struct QuotaProviderLogo: View {
     @Environment(\.colorScheme) private var colorScheme
     let provider: AgentBarQuotaProvider
+    var side: CGFloat = 20
 
     private static let images: [String: NSImage] = {
         let names = AgentBarQuotaProvider.allCases.map { $0.rawValue.lowercased() }
@@ -16,6 +17,18 @@ struct QuotaProviderLogo: View {
         return images
     }()
 
+    static func sourceImage(for provider: AgentBarQuotaProvider) -> NSImage? {
+        images[provider.rawValue.lowercased()]
+    }
+
+    static func menuBarImage(for provider: AgentBarQuotaProvider) -> NSImage? {
+        guard let source = images[provider.rawValue.lowercased()] else { return nil }
+        guard let image = source.copy() as? NSImage else { return source }
+        image.isTemplate = true
+        image.size = NSSize(width: 12, height: 12)
+        return image
+    }
+
     var body: some View {
         Group {
             let name = provider.rawValue.lowercased()
@@ -24,11 +37,11 @@ struct QuotaProviderLogo: View {
                     .resizable()
                     .renderingMode(.template)
                     .scaledToFit()
-                    .frame(width: 16, height: 16)
+                    .frame(width: side, height: side)
                     .foregroundStyle(AgentBarStyle.primaryText(colorScheme))
             }
         }
-        .frame(width: 18, height: 18)
+        .frame(width: side + 2, height: side + 2)
         .accessibilityHidden(true)
     }
 }

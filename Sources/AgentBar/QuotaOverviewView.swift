@@ -6,6 +6,7 @@ enum AgentBarQuotaProvider: String, CaseIterable, Identifiable {
     case claude = "Claude"
     case antigravity = "Antigravity"
     case grok = "Grok"
+    case deepseek = "DeepSeek"
 
     var id: Self { self }
 
@@ -15,6 +16,7 @@ enum AgentBarQuotaProvider: String, CaseIterable, Identifiable {
         case .claudeQuota: self = .claude
         case .grokQuota: self = .grok
         case .antigravityQuota: self = .antigravity
+        case .deepseekQuota: self = .deepseek
         default: return nil
         }
     }
@@ -68,20 +70,20 @@ struct QuotaOverviewView<Detail: View>: View {
                         }
                         .lineLimit(1)
                         Spacer(minLength: 0)
-                        if reading.isWeeklyOnly {
+                        if reading.isWeeklyOnly || (provider == .deepseek && reading.long != nil) {
                             quotaCell(reading.long, extraWidth: columnWidth + columnSpacing)
                         } else {
                             quotaCell(reading.short)
                             quotaCell(reading.long)
                         }
                     }
-                    .frame(minHeight: 31)
+                    .frame(minHeight: 34)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(expandedProvider == provider ? copy.hideQuotaDetails : copy.showQuotaDetails)
                 .accessibilityLabel(provider.rawValue)
-                .accessibilityValue(accessibilityValue(for: reading))
+                .accessibilityValue(accessibilityValue(for: reading, provider: provider))
                 .accessibilityAddTraits(expandedProvider == provider ? .isSelected : [])
 
                 if expandedProvider == provider {
@@ -104,13 +106,11 @@ struct QuotaOverviewView<Detail: View>: View {
     private func quotaCell(_ value: Value?, extraWidth: CGFloat = 0) -> some View {
         HStack(spacing: 6) {
             if let value {
-                if let period = value.period {
-                    Text(period).agentBarSecondaryText()
-                } else {
+                if value.period == nil {
                     AgentBarProgressBar(value: value.remaining / 100, tint: AgentBarStyle.accent(colorScheme))
                         .frame(width: progressWidth + extraWidth, height: 4)
                 }
-                Text(AgentBarFormatters.percent(value.remaining))
+                Text(value.period.map { "\($0) \(String(format: "%.2f", value.remaining))" } ?? AgentBarFormatters.percent(value.remaining))
                     .fontWeight(.medium)
                     .frame(minWidth: 32, alignment: .trailing)
             } else {
@@ -125,14 +125,23 @@ struct QuotaOverviewView<Detail: View>: View {
         .accessibilityHidden(true)
     }
 
-    private func accessibilityValue(for reading: Reading) -> String {
+    private func accessibilityValue(for reading: Reading, provider: AgentBarQuotaProvider) -> String {
         var parts: [String] = []
-        if !reading.isWeeklyOnly {
-            parts.append("5h \(reading.short.map { AgentBarFormatters.percent($0.remaining) } ?? copy.quotaUnavailable)")
+        if !reading.isWeeklyOnly, provider != .deepseek {
+            parts.append("5h \(described(reading.short))")
         }
-        parts.append("\(reading.long?.period ?? "7d") \(reading.long.map { AgentBarFormatters.percent($0.remaining) } ?? copy.quotaUnavailable)")
+        let longLabel = reading.long?.period ?? "7d"
+        parts.append("\(longLabel) \(described(reading.long))")
         if reading.isStale { parts.append(copy.stale) }
         return parts.joined(separator: ", ")
+    }
+
+    private func described(_ value: Value?) -> String {
+        guard let value else { return copy.quotaUnavailable }
+        guard let period = value.period, period.count == 3, period.allSatisfy(\.isUppercase) else {
+            return AgentBarFormatters.percent(value.remaining)
+        }
+        return String(format: "%.2f", value.remaining)
     }
 
     private struct Value {
@@ -184,6 +193,10 @@ struct QuotaOverviewView<Detail: View>: View {
                 long: snapshot.mostConstrainedBucket(for: .weekly, now: now).map { Value(remaining: $0.remainingFraction * 100) },
                 isStale: isStale
             )
+        case .deepseek:
+            guard case let .ready(snapshot, isStale) = model.deepseekBalanceState else { return Reading() }
+            let amount = NSDecimalNumber(decimal: snapshot.total).doubleValue
+            return Reading(long: Value(remaining: amount, period: snapshot.currency), isStale: isStale)
         }
     }
 }
