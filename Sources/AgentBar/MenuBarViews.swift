@@ -106,6 +106,7 @@ struct MenuBarPanelView: View {
                 .padding(.bottom, 11)
         }
         .frame(width: Self.panelWidth, alignment: .top)
+        .agentBarPrimaryText()
         .modifier(AgentBarWindowSurface())
         .background {
             PanelWindowOpeningObserver(onOpen: replayOpeningEffects).allowsHitTesting(false)
@@ -1802,7 +1803,7 @@ struct UsageWindowSummaryView: View {
             ForEach(recentDays) { day in
                 let intensity = Double(day.totalTokens) / Double(maxTokens)
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(AgentBarStyle.accent(colorScheme).opacity(day.day == recentDays.last?.day ? 1 : 0.73))
+                    .fill(AgentBarStyle.accent(colorScheme).opacity(day.day == recentDays.last?.day ? 1 : 0.90))
                     .frame(minWidth: 5, maxWidth: 16)
                     .frame(height: max(2, intensity * 33))
             }

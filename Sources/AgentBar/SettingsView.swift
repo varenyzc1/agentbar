@@ -63,7 +63,7 @@ struct SettingsView: View {
             languageFooter
         }
         .background {
-            AgentBarStyle.panelBackground(colorScheme).ignoresSafeArea()
+            AgentBarSurfaceBackground().ignoresSafeArea()
         }
         .background(SettingsWindowChrome(color: NSColor(AgentBarStyle.panelBackground(colorScheme))))
         .tint(AgentBarStyle.accent(colorScheme))
@@ -543,7 +543,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, minHeight: 238, alignment: .topLeading)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .background(AgentBarStyle.cardBackground(colorScheme).opacity(0.9))
+            .background(AgentBarStyle.cardBackground(colorScheme).opacity(colorScheme == .dark ? 0.65 : 0.48))
             .clipShape(RoundedRectangle(cornerRadius: 13))
             .overlay {
                 RoundedRectangle(cornerRadius: 13)

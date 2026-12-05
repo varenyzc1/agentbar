@@ -5,20 +5,20 @@ enum AgentBarStyle {
     static let red = Color(red: 0.78, green: 0.14, blue: 0.12)
     static func accent(_ colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
-            ? Color(red: 0.46, green: 0.69, blue: 1)
-            : Color(red: 0.16, green: 0.34, blue: 0.70)
+            ? Color(red: 0.36, green: 0.62, blue: 0.98)
+            : Color(red: 0.145, green: 0.443, blue: 0.953)
     }
 
     static func selectionFill(_ colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
-            ? Color(red: 0.18, green: 0.34, blue: 0.60)
-            : Color(red: 0.16, green: 0.36, blue: 0.74)
+            ? Color(red: 0.16, green: 0.37, blue: 0.72)
+            : Color(red: 0.035, green: 0.36, blue: 0.84)
     }
 
     static func panelBackground(_ colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
-            ? Color(red: 0.065, green: 0.093, blue: 0.15)
-            : Color(red: 0.939, green: 0.962, blue: 0.996)
+            ? Color(red: 0.082, green: 0.125, blue: 0.213)
+            : Color(red: 0.847, green: 0.898, blue: 0.980)
     }
 
     static func cardBackground(_ colorScheme: ColorScheme) -> Color {
@@ -52,8 +52,8 @@ enum AgentBarStyle {
 
     static func track(_ colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
-            ? Color(red: 0.195, green: 0.25, blue: 0.34)
-            : Color(red: 0.828, green: 0.877, blue: 0.951)
+            ? Color(red: 0.218, green: 0.274, blue: 0.365)
+            : Color(red: 0.776, green: 0.827, blue: 0.916)
     }
 
     static func primaryText(_ colorScheme: ColorScheme) -> Color {
@@ -80,36 +80,66 @@ struct AgentBarPanelBackground: ViewModifier {
 
 struct AgentBarWindowSurface: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let isDark = colorScheme == .dark
         content.background {
-            #if compiler(>=6.2)
-            if #available(macOS 26, *), !reducesTransparency {
-                let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-                shape.fill(AgentBarStyle.panelBackground(colorScheme).opacity(0.93))
-                    .glassEffect(.regular, in: shape)
-                    .overlay {
-                        shape.strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(colorScheme == .dark ? 0.38 : 0.9),
-                                    AgentBarStyle.accent(colorScheme).opacity(0.20),
-                                    Color.white.opacity(colorScheme == .dark ? 0.19 : 0.65)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1
-                        )
-                        .allowsHitTesting(false)
-                    }
-            } else {
-                AgentBarStyle.panelBackground(colorScheme)
-            }
-            #else
+            AgentBarSurfaceBackground()
+                .clipShape(shape)
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.72 : 0.98),
+                                AgentBarStyle.accent(colorScheme).opacity(isDark ? 0.36 : 0.15),
+                                Color.white.opacity(isDark ? 0.48 : 0.92)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.2
+                    )
+                }
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+struct AgentBarSurfaceBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let accent = AgentBarStyle.accent(colorScheme)
+
+        ZStack {
             AgentBarStyle.panelBackground(colorScheme)
-            #endif
+
+            LinearGradient(
+                stops: [
+                    .init(color: accent.opacity(isDark ? 0.22 : 0.16), location: 0),
+                    .init(color: .clear, location: 0.30),
+                    .init(color: .white.opacity(isDark ? 0.045 : 0.56), location: 0.48),
+                    .init(color: .clear, location: 0.72),
+                    .init(color: .white.opacity(isDark ? 0.11 : 0.36), location: 0.80),
+                    .init(color: .clear, location: 0.89),
+                    .init(color: accent.opacity(isDark ? 0.26 : 0.19), location: 1)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(isDark ? 0.27 : 0.68), location: 0),
+                    .init(color: .clear, location: 0.13),
+                    .init(color: .clear, location: 0.91),
+                    .init(color: .white.opacity(isDark ? 0.09 : 0.55), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
         }
     }
 }
@@ -383,11 +413,21 @@ private struct AgentBarGlassEffect<S: InsettableShape>: ViewModifier {
             content.modifier(AgentBarGlassFallback(shape: shape))
         } else {
             content
-                .glassEffect(.regular.interactive(interactive), in: shape)
+                .glassEffect(
+                    .regular.tint(AgentBarStyle.raisedBackground(colorScheme).opacity(0.54)).interactive(interactive),
+                    in: shape
+                )
                 .overlay {
                     shape.strokeBorder(
-                        Color.white.opacity(colorScheme == .dark ? 0.18 : 0.65),
-                        lineWidth: 0.7
+                        LinearGradient(
+                            colors: [
+                                .white.opacity(colorScheme == .dark ? 0.38 : 0.98),
+                                AgentBarStyle.accent(colorScheme).opacity(colorScheme == .dark ? 0.26 : 0.30)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.9
                     )
                     .allowsHitTesting(false)
                 }
