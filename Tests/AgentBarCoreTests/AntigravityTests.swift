@@ -108,7 +108,7 @@ final class AntigravityTests: XCTestCase {
         fi
         [ "$*" = "-p /usage --output-format json" ] || exit 1
         [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 1
-        echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.8}]}]}}}'
+        echo '{"status":"SUCCESS","response":"Gemini Models weekly 80%","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.8}]}]}}}'
         """
         try Data(script.utf8).write(to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
@@ -117,6 +117,18 @@ final class AntigravityTests: XCTestCase {
 
         XCTAssertEqual(snapshot.source, .cli)
         XCTAssertEqual(snapshot.groups.first?.buckets.first?.remainingFraction, 0.8)
+    }
+
+    func testCLIQuotaIgnoresPlainTextResponseField() throws {
+        let payload = Data("""
+        {"conversation_id":"","status":"SUCCESS","response":"Gemini Models\\tWeekly Limit\\t20%","duration_seconds":1,"command":{"name":"usage","data":{"description":"quota","groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly","window":"weekly","remaining_fraction":0.2,"reset_time":"2026-12-14T06:20:48Z"},{"id":"gemini-5h","name":"Five hour","window":"5h","remaining_fraction":1}]}]}}}
+        """.utf8)
+        let snapshot = try AntigravityQuotaSnapshot.parse(payload, source: .cli)
+        let group = try XCTUnwrap(snapshot.groups.first)
+        XCTAssertEqual(group.name, "Gemini Models")
+        XCTAssertEqual(group.buckets.map(\.remainingFraction), [0.2, 1])
+        XCTAssertEqual(group.buckets.map(\.cadence), [.weekly, .fiveHour])
+        XCTAssertNotNil(group.buckets[0].resetsAt)
     }
 
     func testUnavailableQuotaCannotBeMistakenForZero() {

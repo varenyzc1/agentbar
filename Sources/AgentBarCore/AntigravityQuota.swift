@@ -60,13 +60,14 @@ public struct AntigravityQuotaSnapshot: Codable, Equatable, Sendable {
 
     static func parse(_ data: Data, source: Source, fetchedAt: Date = Date()) throws -> Self {
         let decoder = JSONDecoder()
-        if source == .cli { decoder.keyDecodingStrategy = .convertFromSnakeCase }
-        let envelope = try decoder.decode(Envelope.self, from: data)
         let report: Report?
         switch source {
         case .desktop:
-            report = envelope.response
+            report = try decoder.decode(DesktopEnvelope.self, from: data).response
         case .cli:
+            // agy puts a plain-text table in `response`. The quota object is `command.data`.
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let envelope = try decoder.decode(CLIEnvelope.self, from: data)
             guard envelope.status == "SUCCESS", let command = envelope.command,
                   command.name == "usage" || command.name == "quota" else {
                 throw AntigravityQuotaError.unavailable
@@ -118,8 +119,11 @@ public struct AntigravityQuotaSnapshot: Codable, Equatable, Sendable {
         return fractional.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
     }
 
-    private struct Envelope: Decodable {
+    private struct DesktopEnvelope: Decodable {
         var response: Report?
+    }
+
+    private struct CLIEnvelope: Decodable {
         var status: String?
         var command: Command?
     }
@@ -376,7 +380,7 @@ public struct AntigravityQuotaClient: Sendable {
         }
         let data = try Self.run(
             executable, ["-p", "/usage", "--output-format", "json"],
-            timeout: 12, directory: workspace, environment: environment
+            timeout: 20, directory: workspace, environment: environment
         )
         return try AntigravityQuotaSnapshot.parse(data, source: .cli)
     }
@@ -396,12 +400,17 @@ public struct AntigravityQuotaClient: Sendable {
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
 
-        let descriptor = stdout.fileHandleForReading.fileDescriptor
-        guard fcntl(descriptor, F_SETFL, O_NONBLOCK) != -1 else { throw AntigravityQuotaError.unavailable }
         try process.run()
         defer {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             process.waitUntilExit()
+        }
+        // The parent must drop its write end, or EOF never arrives and read can block past the timeout.
+        try? stdout.fileHandleForWriting.close()
+        let descriptor = stdout.fileHandleForReading.fileDescriptor
+        let flags = fcntl(descriptor, F_GETFL)
+        guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) != -1 else {
+            throw AntigravityQuotaError.unavailable
         }
 
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
@@ -409,18 +418,28 @@ public struct AntigravityQuotaClient: Sendable {
         var buffer = [UInt8](repeating: 0, count: 8_192)
         while true {
             try Task.checkCancellation()
-            guard ProcessInfo.processInfo.systemUptime < deadline else { throw AntigravityQuotaError.unavailable }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw AntigravityQuotaError.unavailable }
+            var pollInfo = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&pollInfo, 1, Int32(min(remaining * 1000, 200)))
+            if ready == 0 { continue }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                throw AntigravityQuotaError.unavailable
+            }
             let count = read(descriptor, &buffer, buffer.count)
             if count > 0 {
                 guard data.count + count <= responseLimit else { throw AntigravityQuotaError.unavailable }
                 data.append(contentsOf: buffer.prefix(count))
-            } else if count == 0 || errno == EAGAIN {
+            } else if count == 0 {
+                break
+            } else if errno == EAGAIN || errno == EINTR {
                 if !process.isRunning { break }
-                usleep(20_000)
-            } else if errno != EINTR {
+            } else {
                 throw AntigravityQuotaError.unavailable
             }
         }
+        process.waitUntilExit()
         guard process.terminationStatus == 0 else { throw AntigravityQuotaError.unavailable }
         return data
     }
