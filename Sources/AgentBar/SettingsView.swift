@@ -33,7 +33,7 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            AgentBarSegmentedPicker(options: Tab.allCases, selection: $tab, usesGlass: true, title: tabTitle)
+            AgentBarSegmentedPicker(options: Tab.allCases, selection: $tab, isRaised: true, title: tabTitle)
                 .frame(maxWidth: 520)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
@@ -62,9 +62,12 @@ struct SettingsView: View {
             languageFooter
         }
         .background {
-            AgentBarSurfaceBackground().ignoresSafeArea()
+            AgentBarSurfaceBackground(surface: .settings)
+                .overlay(Color(nsColor: .windowBackgroundColor).opacity(0.42))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
         }
-        .background(SettingsWindowChrome(color: NSColor(AgentBarStyle.panelBackground(colorScheme))))
+        .background(SettingsWindowChrome())
         .tint(AgentBarStyle.accent(colorScheme))
         .controlSize(.small)
         .onAppear(perform: loadFields)

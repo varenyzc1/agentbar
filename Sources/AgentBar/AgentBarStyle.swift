@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum AgentBarStyle {
@@ -15,35 +16,21 @@ enum AgentBarStyle {
             : Color(red: 0.035, green: 0.36, blue: 0.84)
     }
 
-    static func panelBackground(_ colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color(red: 0.082, green: 0.125, blue: 0.213)
-            : Color(red: 0.847, green: 0.898, blue: 0.980)
-    }
-
     static func cardBackground(_ colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color(red: 0.096, green: 0.133, blue: 0.201)
-            : Color(red: 0.973, green: 0.983, blue: 1.00)
+        colorScheme == .dark ? .white.opacity(0.075) : .white.opacity(0.44)
     }
 
     static func raisedBackground(_ colorScheme: ColorScheme, pressed: Bool = false) -> Color {
-        if colorScheme == .dark {
-            return pressed ? Color(red: 0.16, green: 0.24, blue: 0.37) : Color(red: 0.115, green: 0.169, blue: 0.258)
-        }
-        return pressed ? Color(red: 0.86, green: 0.92, blue: 1.0) : Color(red: 0.96, green: 0.976, blue: 1.00)
+        if pressed { return selectedBackground(colorScheme) }
+        return .white.opacity(colorScheme == .dark ? 0.12 : 0.62)
     }
 
     static func fieldBackground(_ colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color(red: 0.077, green: 0.112, blue: 0.18)
-            : Color(red: 0.926, green: 0.952, blue: 0.993)
+        .black.opacity(colorScheme == .dark ? 0.16 : 0.045)
     }
 
     static func stroke(_ colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color(red: 0.25, green: 0.32, blue: 0.43)
-            : Color(red: 0.78, green: 0.83, blue: 0.91)
+        colorScheme == .dark ? .white.opacity(0.16) : .black.opacity(0.13)
     }
 
     static func selectedBackground(_ colorScheme: ColorScheme) -> Color {
@@ -51,9 +38,7 @@ enum AgentBarStyle {
     }
 
     static func track(_ colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color(red: 0.218, green: 0.274, blue: 0.365)
-            : Color(red: 0.776, green: 0.827, blue: 0.916)
+        colorScheme == .dark ? .white.opacity(0.18) : .black.opacity(0.13)
     }
 
     static func primaryText(_ colorScheme: ColorScheme) -> Color {
@@ -63,85 +48,58 @@ enum AgentBarStyle {
     }
 
     static func secondaryText(_ colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color(red: 0.70, green: 0.76, blue: 0.85)
-            : Color(red: 0.31, green: 0.37, blue: 0.48)
-    }
-}
-
-struct AgentBarPanelBackground: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .background(AgentBarStyle.panelBackground(colorScheme))
-    }
-}
-
-struct AgentBarWindowSurface: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let isDark = colorScheme == .dark
-        content.background {
-            AgentBarSurfaceBackground()
-                .clipShape(shape)
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isDark ? 0.72 : 0.98),
-                                AgentBarStyle.accent(colorScheme).opacity(isDark ? 0.36 : 0.15),
-                                Color.white.opacity(isDark ? 0.48 : 0.92)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1.2
-                    )
-                }
-                .allowsHitTesting(false)
-        }
+        primaryText(colorScheme).opacity(0.82)
     }
 }
 
 struct AgentBarSurfaceBackground: View {
+    enum Surface {
+        case menuBar, settings
+    }
+
+    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let surface: Surface
 
     var body: some View {
-        let isDark = colorScheme == .dark
-        let accent = AgentBarStyle.accent(colorScheme)
-
-        ZStack {
-            AgentBarStyle.panelBackground(colorScheme)
-
-            LinearGradient(
-                stops: [
-                    .init(color: accent.opacity(isDark ? 0.22 : 0.16), location: 0),
-                    .init(color: .clear, location: 0.30),
-                    .init(color: .white.opacity(isDark ? 0.045 : 0.56), location: 0.48),
-                    .init(color: .clear, location: 0.72),
-                    .init(color: .white.opacity(isDark ? 0.11 : 0.36), location: 0.80),
-                    .init(color: .clear, location: 0.89),
-                    .init(color: accent.opacity(isDark ? 0.26 : 0.19), location: 1)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            LinearGradient(
-                stops: [
-                    .init(color: .white.opacity(isDark ? 0.27 : 0.68), location: 0),
-                    .init(color: .clear, location: 0.13),
-                    .init(color: .clear, location: 0.91),
-                    .init(color: .white.opacity(isDark ? 0.09 : 0.55), location: 1)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+        if surface == .menuBar {
+            Color.clear
+        } else {
+            settingsSurface
         }
     }
+
+    @ViewBuilder
+    private var settingsSurface: some View {
+        let shape = Rectangle()
+        if reducesTransparency || contrast == .increased {
+            shape.fill(Color(nsColor: .windowBackgroundColor))
+        } else {
+            #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                shape.fill(colorScheme == .dark ? .black.opacity(0.32) : .white.opacity(0.36))
+                    .glassEffect(.regular, in: shape)
+            } else {
+                AgentBarWindowBlur()
+            }
+            #else
+            AgentBarWindowBlur()
+            #endif
+        }
+    }
+}
+
+private struct AgentBarWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 struct AgentBarCardStyle: ViewModifier {
@@ -149,24 +107,15 @@ struct AgentBarCardStyle: ViewModifier {
     let padding: CGFloat
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         content
             .padding(padding)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .circular)
-                    .fill(AgentBarStyle.cardBackground(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .circular)
-                    .stroke(AgentBarStyle.stroke(colorScheme), lineWidth: 0.8)
-            )
+            .background(AgentBarStyle.cardBackground(colorScheme), in: shape)
+            .overlay(shape.strokeBorder(AgentBarStyle.stroke(colorScheme), lineWidth: 0.6))
     }
 }
 
 extension View {
-    func agentBarPanelBackground() -> some View {
-        modifier(AgentBarPanelBackground())
-    }
-
     func agentBarCard(padding: CGFloat = 10) -> some View {
         modifier(AgentBarCardStyle(padding: padding))
     }
@@ -319,7 +268,7 @@ struct AgentBarSegmentedPicker<Option: Identifiable & Hashable>: View {
     @Environment(\.colorScheme) private var colorScheme
     let options: [Option]
     @Binding var selection: Option
-    var usesGlass = false
+    var isRaised = false
     let title: (Option) -> String
 
     var body: some View {
@@ -344,7 +293,14 @@ struct AgentBarSegmentedPicker<Option: Identifiable & Hashable>: View {
             }
         }
         .padding(3)
-        .modifier(AgentBarSegmentedSurface(usesGlass: usesGlass))
+        .background(
+            isRaised ? AgentBarStyle.raisedBackground(colorScheme) : AgentBarStyle.fieldBackground(colorScheme),
+            in: Capsule()
+        )
+        .overlay {
+            Capsule().strokeBorder(AgentBarStyle.stroke(colorScheme), lineWidth: 0.6)
+                .allowsHitTesting(false)
+        }
         .accessibilityElement(children: .contain)
     }
 
@@ -353,90 +309,9 @@ struct AgentBarSegmentedPicker<Option: Identifiable & Hashable>: View {
     }
 }
 
-private struct AgentBarSegmentedSurface: ViewModifier {
+struct AgentBarHeaderButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
-    let usesGlass: Bool
-
-    func body(content: Content) -> some View {
-        if usesGlass {
-            content.agentBarGlass(in: Capsule())
-        } else {
-            content
-                .background(AgentBarStyle.fieldBackground(colorScheme), in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(AgentBarStyle.stroke(colorScheme), lineWidth: 0.6)
-                        .allowsHitTesting(false)
-                }
-        }
-    }
-}
-
-extension View {
-    @ViewBuilder
-    func agentBarGlass<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            modifier(AgentBarGlassEffect(shape: shape, interactive: interactive))
-        } else {
-            modifier(AgentBarGlassFallback(shape: shape))
-        }
-        #else
-        modifier(AgentBarGlassFallback(shape: shape))
-        #endif
-    }
-}
-
-private struct AgentBarGlassFallback<S: InsettableShape>: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-    let shape: S
-
-    func body(content: Content) -> some View {
-        content
-            .background(AgentBarStyle.raisedBackground(colorScheme), in: shape)
-            .overlay {
-                shape.strokeBorder(AgentBarStyle.stroke(colorScheme), lineWidth: 0.6)
-                    .allowsHitTesting(false)
-            }
-    }
-}
-
-#if compiler(>=6.2)
-@available(macOS 26, *)
-private struct AgentBarGlassEffect<S: InsettableShape>: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
-    @Environment(\.colorScheme) private var colorScheme
-    let shape: S
-    let interactive: Bool
-
-    func body(content: Content) -> some View {
-        if reducesTransparency {
-            content.modifier(AgentBarGlassFallback(shape: shape))
-        } else {
-            content
-                .glassEffect(
-                    .regular.tint(AgentBarStyle.raisedBackground(colorScheme).opacity(0.54)).interactive(interactive),
-                    in: shape
-                )
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                .white.opacity(colorScheme == .dark ? 0.38 : 0.98),
-                                AgentBarStyle.accent(colorScheme).opacity(colorScheme == .dark ? 0.26 : 0.30)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
-                    .allowsHitTesting(false)
-                }
-        }
-    }
-}
-#endif
-
-struct AgentBarGlassButtonStyle: ButtonStyle {
+    @State private var isHovered = false
     var isIcon = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -446,7 +321,14 @@ struct AgentBarGlassButtonStyle: ButtonStyle {
             .padding(.horizontal, isIcon ? 0 : 10)
             .frame(minWidth: 30, minHeight: 30)
             .contentShape(Capsule())
-            .agentBarGlass(in: Capsule(), interactive: true)
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .background(AgentBarStyle.raisedBackground(colorScheme, pressed: configuration.isPressed), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(
+                    isHovered ? AgentBarStyle.accent(colorScheme) : AgentBarStyle.stroke(colorScheme),
+                    lineWidth: isHovered ? 1 : 0.6
+                )
+                .allowsHitTesting(false)
+            }
+            .onHover { isHovered = $0 }
     }
 }

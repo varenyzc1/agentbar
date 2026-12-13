@@ -5,18 +5,10 @@ import SwiftUI
 @main
 struct AgentBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = AgentBarModel()
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuBarPanelView(model: model)
-        } label: {
-            MenuBarLabelView(model: model)
-        }
-        .menuBarExtraStyle(.window)
-
         Settings {
-            SettingsView(model: model)
+            SettingsView(model: appDelegate.model)
                 .frame(
                     minWidth: SettingsView.minimumSize.width, idealWidth: SettingsView.initialSize.width,
                     minHeight: SettingsView.minimumSize.height, idealHeight: SettingsView.initialSize.height
@@ -25,7 +17,11 @@ struct AgentBarApp: App {
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    lazy var model = AgentBarModel()
+    private var menuBar: MenuBarController?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
@@ -34,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         if running.count > 1 {
             NSApp.terminate(nil)
+            return
         }
+        menuBar = MenuBarController(model: model)
     }
 }

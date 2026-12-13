@@ -34,52 +34,7 @@ private final class SettingsWindowManager {
     }
 }
 
-struct MenuBarLabelView: View {
-    @ObservedObject var model: AgentBarModel
-    var layouts: [MenuBarEntryLayout]? = nil
-
-    var body: some View {
-        let pieces = model.menuBarPieces(layouts: layouts)
-        label(for: pieces)
-            .fixedSize(horizontal: true, vertical: true)
-            .help(model.menuBarTooltip)
-    }
-
-    @ViewBuilder
-    private func label(for pieces: [MenuBarPiece]) -> some View {
-        if pieces.contains(where: \.showsLogo), let image = MenuBarStatusImage.render(pieces) {
-            Image(nsImage: image)
-                .interpolation(.high)
-                .renderingMode(.template)
-                .accessibilityLabel(MenuBarLayoutPresentation.title(pieces))
-        } else {
-            HStack(spacing: 4) {
-                Image(systemName: "chart.bar.xaxis")
-                    .symbolRenderingMode(.monochrome)
-                if pieces.isEmpty {
-                    if !model.menuBarTitle.isEmpty {
-                        Text(model.menuBarTitle)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    }
-                } else {
-                    menuBarLine(pieces)
-                }
-            }
-        }
-    }
-
-    private func menuBarLine(_ pieces: [MenuBarPiece]) -> Text {
-        pieces.enumerated().reduce(Text("")) { line, item in
-            let (index, piece) = item
-            let separator = index == 0 ? Text("") : Text(piece.startsGroup ? " · " : " ")
-            return line + separator + Text(piece.text)
-        }
-        .monospacedDigit()
-    }
-}
-
-private enum MenuBarStatusImage {
+enum MenuBarStatusImage {
     static func render(_ pieces: [MenuBarPiece]) -> NSImage? {
         let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         let attributes: [NSAttributedString.Key: Any] = [
@@ -155,7 +110,8 @@ struct MenuBarPanelView: View {
     @ObservedObject var model: AgentBarModel
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
-    @State private var openingAnimationID = 0
+    var openingAnimationID = 0
+    var onHeightChange: (CGFloat) -> Void = { _ in }
     @State private var showsUsageRangeControl = false
     @State private var selectedUsageRange: UsagePanelRange = .today
     @State private var usageDetailsMode: UsageDetailsMode = .models
@@ -166,9 +122,7 @@ struct MenuBarPanelView: View {
 
     @State private var expandedProvider: AgentBarQuotaProvider?
     @State private var expandedUsageSections: Set<PanelModule> = []
-    @State private var measuredContentHeight: CGFloat = 120
-
-    private static let panelWidth: CGFloat = 420
+    static let panelWidth: CGFloat = 420
     private static let panelPadding: CGFloat = 16
 
     private var copy: AgentBarCopy {
@@ -182,54 +136,47 @@ struct MenuBarPanelView: View {
                 .padding(.horizontal, Self.panelPadding)
                 .padding(.top, 12)
                 .padding(.bottom, 11)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(PanelHeightReader())
 
             ScrollView(.vertical) {
                 panelContent(usageWindow: usageWindow)
                     .padding(.horizontal, Self.panelPadding)
                     .fixedSize(horizontal: false, vertical: true)
-                    .background {
-                        GeometryReader { proxy in
-                            Color.clear.preference(key: PanelContentHeight.self, value: proxy.size.height)
-                        }
-                    }
+                    .background(PanelHeightReader())
                     .background {
                         CompactVerticalScroller().allowsHitTesting(false)
                     }
             }
             .scrollBounceBehavior(.basedOnSize, axes: .vertical)
-            .frame(height: min(max(measuredContentHeight, 1), max(120, panelMaxHeight - 105)))
-            .onPreferenceChange(PanelContentHeight.self) { height in
-                let next = ceil(height)
-                guard next > 0, abs(next - measuredContentHeight) > 0.5 else { return }
-                measuredContentHeight = next
-            }
+            .layoutPriority(-1)
 
             footer
                 .padding(.horizontal, Self.panelPadding)
                 .padding(.top, 9)
                 .padding(.bottom, 11)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(PanelHeightReader())
         }
-        .frame(width: Self.panelWidth, alignment: .top)
+        .frame(width: Self.panelWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
         .agentBarPrimaryText()
-        .modifier(AgentBarWindowSurface())
-        .background {
-            PanelWindowOpeningObserver(onOpen: replayOpeningEffects).allowsHitTesting(false)
-        }
-        .onAppear(perform: model.popoverOpened)
+        .onPreferenceChange(PanelContentHeight.self, perform: onHeightChange)
     }
 
-    private var panelMaxHeight: CGFloat {
-        let mouseLocation = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouseLocation) } ?? NSScreen.main
-        let visibleHeight = screen?.visibleFrame.height ?? 760
-        return max(420, visibleHeight - 72)
+    private struct PanelHeightReader: View {
+        var body: some View {
+            GeometryReader { proxy in
+                Color.clear.preference(key: PanelContentHeight.self, value: proxy.size.height)
+            }
+        }
     }
 
     private struct PanelContentHeight: PreferenceKey {
         static let defaultValue: CGFloat = 0
 
         static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-            value = max(value, nextValue())
+            value += nextValue()
         }
     }
 
@@ -432,10 +379,6 @@ struct MenuBarPanelView: View {
             .agentBarCard()
     }
 
-    private func replayOpeningEffects() {
-        openingAnimationID += 1
-    }
-
     private var selectedUsageWindow: UsageWindowSnapshot {
         let calendar = Calendar.agentBarCalendar(timeZone: model.settings.timeZone)
         let today = calendar.startOfDay(for: Date())
@@ -529,21 +472,8 @@ struct MenuBarPanelView: View {
                 .agentBarPrimaryText()
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            headerActions
-        }
-    }
-
-    @ViewBuilder
-    private var headerActions: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            GlassEffectContainer(spacing: 4) { headerButtons }
-        } else {
             headerButtons
         }
-        #else
-        headerButtons
-        #endif
     }
 
     private var headerButtons: some View {
@@ -561,7 +491,7 @@ struct MenuBarPanelView: View {
                         .font(.system(size: 9, weight: .semibold))
                 }
             }
-            .buttonStyle(AgentBarGlassButtonStyle())
+            .buttonStyle(AgentBarHeaderButtonStyle())
             .help(showsUsageRangeControl ? copy.collapseRange : copy.expandRange)
 
             Button {
@@ -570,7 +500,7 @@ struct MenuBarPanelView: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 14, weight: .semibold))
             }
-            .buttonStyle(AgentBarGlassButtonStyle(isIcon: true))
+            .buttonStyle(AgentBarHeaderButtonStyle(isIcon: true))
             .accessibilityLabel(copy.refresh)
             .help(copy.refresh)
             .disabled(model.isRefreshing)
@@ -586,7 +516,7 @@ struct MenuBarPanelView: View {
                 Image(systemName: "gearshape")
                     .font(.system(size: 14, weight: .semibold))
             }
-            .buttonStyle(AgentBarGlassButtonStyle(isIcon: true))
+            .buttonStyle(AgentBarHeaderButtonStyle(isIcon: true))
             .accessibilityLabel(copy.settings)
             .help(copy.settings)
         }
@@ -1762,7 +1692,6 @@ private struct AgentBarCalendarPicker: View {
         }
         .padding(12)
         .frame(width: 238)
-        .agentBarPanelBackground()
     }
 
     private var calendar: Calendar {
@@ -1831,207 +1760,6 @@ private struct AgentBarCalendarPicker: View {
 
     private func isToday(_ day: Date) -> Bool {
         calendar.isDateInToday(day)
-    }
-}
-
-private struct PanelWindowOpeningObserver: NSViewRepresentable {
-    let onOpen: () -> Void
-
-    func makeNSView(context: Context) -> ObserverView {
-        ObserverView()
-    }
-
-    func updateNSView(_ view: ObserverView, context: Context) {
-        view.onOpen = onOpen
-    }
-
-    final class ObserverView: NSView {
-        var onOpen: (() -> Void)?
-        private var visibilityObservation: NSKeyValueObservation?
-        private var cursorMonitor: Any?
-        private var wasVisible = false
-
-        deinit {
-            removeCursorHandling()
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            wasVisible = false
-            installCursorHandling()
-            refreshPanelChrome()
-        }
-
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
-            if newWindow == nil { removeCursorHandling() }
-            super.viewWillMove(toWindow: newWindow)
-        }
-
-        override func layout() {
-            super.layout()
-            window?.invalidateCursorRects(for: self)
-            PanelCursorGuard.restoreArrowIfNeeded(in: window)
-        }
-
-        override func resetCursorRects() {
-            discardCursorRects()
-            let rect = bounds.isEmpty ? (superview?.bounds ?? bounds) : bounds
-            guard !rect.isEmpty else { return }
-            addCursorRect(rect, cursor: .arrow)
-        }
-
-        override func cursorUpdate(with event: NSEvent) {
-            PanelCursorGuard.restoreArrowIfNeeded(in: window)
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            nil
-        }
-
-        private func installCursorHandling() {
-            guard let window else { return }
-            PanelCursorGuard.engage(window)
-            window.acceptsMouseMovedEvents = true
-            visibilityObservation = window.observe(\.isVisible, options: [.initial, .new]) { [weak self] _, _ in
-                DispatchQueue.main.async { self?.updateVisibility() }
-            }
-            if cursorMonitor == nil {
-                cursorMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .cursorUpdate, .mouseEntered]) { [weak self] event in
-                    guard let self, let window = self.window, event.window === window || PanelCursorGuard.mouseIsOver(window) else {
-                        return event
-                    }
-                    self.refreshPanelChrome()
-                    DispatchQueue.main.async { [weak self] in
-                        PanelCursorGuard.restoreArrowIfNeeded(in: self?.window)
-                    }
-                    return event
-                }
-            }
-        }
-
-        private func removeCursorHandling() {
-            visibilityObservation = nil
-            if let cursorMonitor {
-                NSEvent.removeMonitor(cursorMonitor)
-                self.cursorMonitor = nil
-            }
-            if PanelCursorGuard.window === window {
-                PanelCursorGuard.window = nil
-            }
-        }
-
-        private func updateVisibility() {
-            refreshPanelChrome()
-            let isVisible = window?.isVisible == true
-            let didOpen = isVisible && !wasVisible
-            wasVisible = isVisible
-            if didOpen { onOpen?() }
-        }
-
-        private func refreshPanelChrome() {
-            guard let window else { return }
-            PanelCursorGuard.engage(window)
-            guard window.styleMask.contains(.resizable) else {
-                PanelCursorGuard.restoreArrowIfNeeded(in: window)
-                return
-            }
-            window.styleMask.remove(.resizable)
-            if let contentView = window.contentView {
-                window.invalidateCursorRects(for: contentView)
-                if let frameView = contentView.superview {
-                    window.invalidateCursorRects(for: frameView)
-                }
-            }
-            window.resetCursorRects()
-            PanelCursorGuard.restoreArrowIfNeeded(in: window)
-        }
-    }
-}
-
-private enum PanelCursorGuard {
-    static weak var window: NSWindow?
-    private static var didInstall = false
-    private static let resizeCursors = makeResizeCursors()
-    private static let resizeImages = Set(resizeCursors.compactMap { cursor -> Data? in
-        let data = cursor.image.tiffRepresentation
-        return data?.isEmpty == false ? data : nil
-    })
-    private static let resizeGeometry = Set(resizeCursors.map { Geometry(size: $0.image.size, hotSpot: $0.hotSpot) })
-
-    static func engage(_ window: NSWindow) {
-        self.window = window
-        installIfNeeded()
-    }
-
-    static func mouseIsOver(_ window: NSWindow) -> Bool {
-        guard window.isVisible else { return false }
-        return window.frame.insetBy(dx: -10, dy: -10).contains(NSEvent.mouseLocation)
-    }
-
-    static func restoreArrowIfNeeded(in window: NSWindow?) {
-        guard let window, mouseIsOver(window), isResizeCursor(NSCursor.current) else { return }
-        NSCursor.arrow.set()
-    }
-
-    private static func installIfNeeded() {
-        guard !didInstall else { return }
-        didInstall = true
-        guard let original = class_getInstanceMethod(NSCursor.self, #selector(NSCursor.set)),
-              let replacement = class_getInstanceMethod(NSCursor.self, #selector(NSCursor.agentBar_set)) else { return }
-        method_exchangeImplementations(original, replacement)
-    }
-
-    static func isResizeCursor(_ cursor: NSCursor) -> Bool {
-        if resizeCursors.contains(where: { $0 === cursor }) { return true }
-        if let data = cursor.image.tiffRepresentation, resizeImages.contains(data) { return true }
-        let geometry = Geometry(size: cursor.image.size, hotSpot: cursor.hotSpot)
-        return geometry.size != .zero && resizeGeometry.contains(geometry)
-    }
-
-    private static func makeResizeCursors() -> [NSCursor] {
-        var cursors: [NSCursor] = [
-            .resizeUp, .resizeDown, .resizeUpDown,
-            .resizeLeft, .resizeRight, .resizeLeftRight
-        ]
-        if #available(macOS 15, *) {
-            cursors.append(contentsOf: [
-                .rowResize(directions: .up), .rowResize(directions: .down), .rowResize(directions: .all),
-                .columnResize(directions: .left), .columnResize(directions: .right), .columnResize(directions: .all)
-            ])
-            let directions: [NSCursor.FrameResizeDirection.Set] = [.inward, .outward, .all]
-            for position in NSCursor.FrameResizePosition.allCases {
-                for direction in directions {
-                    cursors.append(.frameResize(position: position, directions: direction))
-                }
-            }
-        }
-        return cursors
-    }
-
-    private struct Geometry: Hashable {
-        let size: NSSize
-        let hotSpot: NSPoint
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(size.width)
-            hasher.combine(size.height)
-            hasher.combine(hotSpot.x)
-            hasher.combine(hotSpot.y)
-        }
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.size == rhs.size && lhs.hotSpot == rhs.hotSpot
-        }
-    }
-}
-
-extension NSCursor {
-    @objc dynamic func agentBar_set() {
-        if let window = PanelCursorGuard.window, PanelCursorGuard.mouseIsOver(window), PanelCursorGuard.isResizeCursor(self) {
-            NSCursor.arrow.agentBar_set()
-            return
-        }
-        agentBar_set()
     }
 }
 
@@ -2344,11 +2072,6 @@ private struct UsageBarChartView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 8, style: .circular)
-                .fill(AgentBarStyle.cardBackground(colorScheme))
-            RoundedRectangle(cornerRadius: 8, style: .circular)
-                .stroke(AgentBarStyle.stroke(colorScheme), lineWidth: 0.8)
-
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(title)
@@ -2405,7 +2128,7 @@ private struct UsageBarChartView: View {
                 }
                 .frame(height: granularity == .month ? 70 : 56)
             }
-            .padding(8)
+            .agentBarCard(padding: 8)
         }
         .onHover { isHovering in
             if !isHovering {
@@ -2441,7 +2164,7 @@ private struct UsageBarChartView: View {
                 }
                 .frame(height: barHeight)
                 .frame(maxWidth: .infinity)
-                .background(AgentBarStyle.track(colorScheme).opacity(day.totalTokens > 0 ? 0.18 : 0.32))
+                .background(AgentBarStyle.track(colorScheme))
                 .overlay(
                     RoundedRectangle(cornerRadius: 3, style: .circular)
                         .stroke(isHovered ? AgentBarStyle.primaryText(colorScheme).opacity(0.78) : Color.clear, lineWidth: 1.2)
@@ -2559,7 +2282,7 @@ struct UsagePeriodHoverCard: View {
         .frame(width: 180)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .circular)
-                .fill(AgentBarStyle.cardBackground(colorScheme))
+                .fill(Color(nsColor: .controlBackgroundColor))
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 12, y: 5)
         )
         .overlay(
@@ -2676,7 +2399,7 @@ struct UsageTotalTile: View {
                     .font(.caption.monospacedDigit())
                     .agentBarSecondaryText()
             }
-            .shadow(color: AgentBarStyle.cardBackground(colorScheme).opacity(0.76), radius: 6)
+            .shadow(color: Color(nsColor: .windowBackgroundColor).opacity(0.76), radius: 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 72, alignment: .leading)
