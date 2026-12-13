@@ -258,7 +258,7 @@ struct MenuBarPanelView: View {
 
     private func panelContent(usageWindow: UsageWindowSnapshot) -> some View {
         let sections = Section.group(visiblePanelModules)
-        return VStack(alignment: .leading, spacing: 11) {
+        return VStack(alignment: .leading, spacing: 0) {
             if showsUsageRangeControl {
                 UsageRangeControlView(
                     selection: $selectedUsageRange,
@@ -266,13 +266,14 @@ struct MenuBarPanelView: View {
                     customEndDate: $customEndDate,
                     language: model.settings.language
                 )
+                .padding(.bottom, 12)
             }
 
             if sections.isEmpty {
                 noVisibleModulesCard
             } else {
                 ForEach(sections) { section in
-                    if section.id != sections.first?.id {
+                    if section.id != sections.first?.id, section.kind != .quota {
                         Divider()
                     }
                     switch section.kind {
@@ -292,6 +293,7 @@ struct MenuBarPanelView: View {
                         )
                     case .usage:
                         usageSection(section, window: usageWindow)
+                            .padding(.top, 8)
                             .zIndex(section.modules.contains(where: { $0 == hoveredUsageChartModule }) ? 100 : 0)
                     }
                 }
@@ -2044,8 +2046,8 @@ struct UsageWindowSummaryView: View {
 
     var body: some View {
         let total = window.total
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .bottom, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .bottom, spacing: 20) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(copy.usageOverviewTitle(window.range))
                         .font(.system(size: 11, weight: .medium))
@@ -2064,8 +2066,8 @@ struct UsageWindowSummaryView: View {
                 recentChart
             }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { tokenBreakdown(total) }
-                VStack(alignment: .leading, spacing: 3) { tokenBreakdown(total) }
+                HStack(spacing: 14) { tokenBreakdown(total) }
+                VStack(alignment: .leading, spacing: 4) { tokenBreakdown(total) }
             }
             .font(.caption.monospacedDigit())
             .agentBarSecondaryText()
@@ -2081,11 +2083,11 @@ struct UsageWindowSummaryView: View {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(AgentBarStyle.accent(colorScheme).opacity(day.day == recentDays.last?.day ? 1 : 0.90))
                     .frame(minWidth: 5, maxWidth: 16)
-                    .frame(height: max(2, intensity * 33))
+                    .frame(height: max(3, intensity * 46))
             }
         }
-        .frame(maxWidth: 134, minHeight: 33, alignment: .bottomTrailing)
-        .padding(.bottom, 4)
+        .frame(maxWidth: 148, minHeight: 46, alignment: .bottomTrailing)
+        .padding(.bottom, 2)
         .accessibilityLabel(copy.recentUsage)
         .help(copy.recentUsage)
     }
@@ -2264,11 +2266,11 @@ private struct AgentUsageDetailRow: View {
         }
         switch trimmed.lowercased() {
         case "codex":
-            return "Codex Agent"
+            return "Codex"
         case "claude-code":
-            return "Claude Code Agent"
+            return "Claude Code"
         default:
-            return "\(titleCased(trimmed)) Agent"
+            return titleCased(trimmed)
         }
     }
 
