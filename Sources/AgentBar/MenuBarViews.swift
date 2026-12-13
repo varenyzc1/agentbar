@@ -122,6 +122,7 @@ struct MenuBarPanelView: View {
 
     @State private var expandedProvider: AgentBarQuotaProvider?
     @State private var expandedUsageSections: Set<PanelModule> = []
+    @State private var usageSectionHeights: [PanelModule: CGFloat] = [:]
     static let panelWidth: CGFloat = 420
     private static let panelPadding: CGFloat = 16
 
@@ -169,6 +170,14 @@ struct MenuBarPanelView: View {
             GeometryReader { proxy in
                 Color.clear.preference(key: PanelContentHeight.self, value: proxy.size.height)
             }
+        }
+    }
+
+    private struct UsageSectionHeights: PreferenceKey {
+        static let defaultValue: [PanelModule: CGFloat] = [:]
+
+        static func reduce(value: inout [PanelModule: CGFloat], nextValue: () -> [PanelModule: CGFloat]) {
+            value.merge(nextValue(), uniquingKeysWith: { _, new in new })
         }
     }
 
@@ -251,22 +260,23 @@ struct MenuBarPanelView: View {
     private func usageSection(_ section: Section, window: UsageWindowSnapshot) -> some View {
         let isExpanded = expandedUsageSections.contains(section.id)
         let title = section.modules.count == 1 ? copy.panelModuleTitle(section.id) : copy.usageDetails
-        return VStack(alignment: .leading, spacing: 8) {
+        let reveal = reducesMotion ? nil : Animation.smooth(duration: 0.24)
+        return VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(reducesMotion ? nil : .easeInOut(duration: 0.16)) {
-                    if isExpanded {
-                        expandedUsageSections.remove(section.id)
-                    } else {
-                        expandedUsageSections.insert(section.id)
-                    }
+                if isExpanded {
+                    expandedUsageSections.remove(section.id)
+                } else {
+                    expandedUsageSections.insert(section.id)
                 }
             } label: {
                 HStack {
                     Text(title)
                         .font(.caption.weight(.semibold))
                     Spacer()
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(reveal, value: isExpanded)
                         .agentBarSecondaryText()
                         .accessibilityHidden(true)
                 }
@@ -276,12 +286,41 @@ struct MenuBarPanelView: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(isExpanded ? .isSelected : [])
 
-            if isExpanded {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(section.modules) { module in
                     usageModule(module, window: window)
                         .zIndex(hoveredUsageChartModule == module ? 100 : 0)
                 }
             }
+            .padding(.top, 8)
+            .fixedSize(horizontal: false, vertical: true)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: UsageSectionHeights.self,
+                        value: [section.id: proxy.size.height]
+                    )
+                }
+            }
+            .modifier(UsageReveal(animatableData: isExpanded ? (usageSectionHeights[section.id] ?? 0) : 0))
+            .animation(reveal, value: isExpanded)
+            .allowsHitTesting(isExpanded)
+            .accessibilityHidden(!isExpanded)
+        }
+        .onPreferenceChange(UsageSectionHeights.self) { heights in
+            for (id, height) in heights where height > 0 {
+                usageSectionHeights[id] = height
+            }
+        }
+    }
+
+    struct UsageReveal: ViewModifier, Animatable {
+        var animatableData: CGFloat
+
+        func body(content: Content) -> some View {
+            content
+                .frame(height: max(0, animatableData), alignment: .top)
+                .clipped()
         }
     }
 

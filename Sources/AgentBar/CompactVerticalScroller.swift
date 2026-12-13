@@ -17,16 +17,34 @@ struct CompactVerticalScroller: NSViewRepresentable {
 
     final class ScrollerView: NSView {
         var tint = NSColor.controlAccentColor
+        private var isApplyingStyle = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             applyStyle()
         }
 
-        func applyStyle() {
-            guard let scrollView = enclosingScrollView,
-                  let original = scrollView.verticalScroller else { return }
+        override func layout() {
+            super.layout()
+            applyStyle()
+        }
 
+        func applyStyle() {
+            guard !isApplyingStyle, let scrollView = enclosingScrollView else { return }
+            isApplyingStyle = true
+            defer { isApplyingStyle = false }
+
+            // A legacy scroller insets the content once it appears. Keep this one overlaid so expanding the panel does not change its width.
+            if scrollView.scrollerStyle != .overlay {
+                scrollView.scrollerStyle = .overlay
+            }
+            scrollView.automaticallyAdjustsContentInsets = false
+            let insets = scrollView.contentInsets
+            if insets.top != 0 || insets.left != 0 || insets.bottom != 0 || insets.right != 0 {
+                scrollView.contentInsets = NSEdgeInsetsZero
+            }
+
+            guard let original = scrollView.verticalScroller else { return }
             if let scroller = original as? ThemedScroller {
                 scroller.tint = tint
                 return
