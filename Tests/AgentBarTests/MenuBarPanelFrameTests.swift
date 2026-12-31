@@ -50,4 +50,47 @@ final class MenuBarPanelFrameTests: XCTestCase {
             XCTAssertEqual(view.fittingSize, NSSize(width: 420, height: 427 + height))
         }
     }
+
+    @MainActor
+    func testOutsideClickDismissesAndStatusItemClickIsSeparate() {
+        let panel = NSRect(x: 100, y: 400, width: 420, height: 360)
+        let statusItem = NSRect(x: 900, y: 878, width: 80, height: 22)
+        let child = NSRect(x: 140, y: 360, width: 220, height: 180)
+
+        XCTAssertEqual(
+            MenuBarPanel.dismissAction(at: NSPoint(x: 200, y: 600), panelFrame: panel, statusItemRect: statusItem, childFrames: []),
+            .ignore
+        )
+        XCTAssertEqual(
+            MenuBarPanel.dismissAction(at: NSPoint(x: 20, y: 20), panelFrame: panel, statusItemRect: statusItem, childFrames: []),
+            .outside
+        )
+        XCTAssertEqual(
+            MenuBarPanel.dismissAction(at: NSPoint(x: 920, y: 888), panelFrame: panel, statusItemRect: statusItem, childFrames: [child]),
+            .statusItem
+        )
+        XCTAssertEqual(
+            MenuBarPanel.dismissAction(at: NSPoint(x: 180, y: 370), panelFrame: panel, statusItemRect: statusItem, childFrames: [child]),
+            .ignore
+        )
+    }
+
+    @MainActor
+    func testDismissUsesEventLocationRatherThanAnotherCursor() {
+        let event = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: 12, y: 34),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        )
+        XCTAssertNotNil(event)
+        guard let event else { return }
+        XCTAssertTrue(MenuBarPanel.isDismissTrigger(event))
+        XCTAssertEqual(MenuBarPanel.screenPoint(of: event), NSPoint(x: 12, y: 34))
+    }
 }

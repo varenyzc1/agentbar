@@ -8,6 +8,7 @@ final class MenuBarController: NSObject {
     private let model: AgentBarModel
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var modelChanges: AnyCancellable?
+    private var suppressStatusItemToggle = false
     private lazy var panel = MenuBarPanel(model: model)
 
     init(model: AgentBarModel) {
@@ -41,12 +42,23 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func togglePanel() {
+        if suppressStatusItemToggle {
+            suppressStatusItemToggle = false
+            return
+        }
         if panel.isVisible {
             panel.orderOut(nil)
             item.button?.isHighlighted = false
         } else if let window = item.button?.window, let screen = window.screen {
-            panel.ignoresClick = { [weak self] point in
-                self?.item.button?.window?.frame.contains(point) == true
+            panel.statusItemRect = { [weak self] in
+                self?.statusButtonScreenRect()
+            }
+            panel.onStatusItemClick = { [weak self] in
+                guard let self else { return }
+                suppressStatusItemToggle = true
+                DispatchQueue.main.async { [weak self] in
+                    self?.suppressStatusItemToggle = false
+                }
             }
             panel.onClose = { [weak self] in
                 self?.item.button?.isHighlighted = false
@@ -55,6 +67,11 @@ final class MenuBarController: NSObject {
             item.button?.isHighlighted = true
             model.popoverOpened()
         }
+    }
+
+    private func statusButtonScreenRect() -> NSRect? {
+        guard let button = item.button, let window = button.window else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
     }
 }
 
@@ -66,8 +83,10 @@ final class MenuBarPanel: NSPanel {
     private var availableFrame = NSRect.zero
     private var panelSize = NSSize.zero
     private var dismissMonitors: [Any] = []
+    private var outsideCatchers: [OutsideClickPanel] = []
     private var appearanceObservers: [NSObjectProtocol] = []
-    var ignoresClick: (NSPoint) -> Bool = { _ in false }
+    var statusItemRect: () -> NSRect? = { nil }
+    var onStatusItemClick: () -> Void = {}
     var onClose: () -> Void = {}
 
     init(model: AgentBarModel) {
@@ -80,7 +99,7 @@ final class MenuBarPanel: NSPanel {
         isMovable = false
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        level = .statusBar
+        level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         hostingView.sizingOptions = []
         hostingView.rootView.onHeightChange = { [weak self] height in
@@ -121,6 +140,7 @@ final class MenuBarPanel: NSPanel {
         }
         contentView?.layoutSubtreeIfNeeded()
         applyResize()
+        showOutsideCatchers()
         makeKeyAndOrderFront(nil)
         installDismissMonitors()
     }
@@ -156,19 +176,16 @@ final class MenuBarPanel: NSPanel {
 
     override func orderOut(_ sender: Any?) {
         removeDismissMonitors()
+        hideOutsideCatchers()
         super.orderOut(sender)
         onClose()
     }
 
     private func installDismissMonitors() {
         guard dismissMonitors.isEmpty else { return }
-        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
-        let handle: (NSEvent) -> Void = { [weak self] _ in
-            guard let self, self.isVisible else { return }
-            let point = NSEvent.mouseLocation
-            if self.frame.contains(point) || self.ignoresClick(point) { return }
-            if self.childWindows?.contains(where: { $0.isVisible && $0.frame.contains(point) }) == true { return }
-            self.orderOut(nil)
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .directTouch]
+        let handle: (NSEvent) -> Void = { [weak self] event in
+            self?.dismiss(for: event)
         }
         dismissMonitors = [
             NSEvent.addLocalMonitorForEvents(matching: mask) { event in
@@ -177,6 +194,87 @@ final class MenuBarPanel: NSPanel {
             },
             NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handle)
         ].compactMap { $0 }
+    }
+
+    fileprivate func dismiss(for event: NSEvent) {
+        guard isVisible, Self.isDismissTrigger(event) else { return }
+        let point = Self.screenPoint(of: event)
+        let childFrames = childWindows?.filter(\.isVisible).map(\.frame) ?? []
+        switch Self.dismissAction(at: point, panelFrame: frame, statusItemRect: statusItemRect(), childFrames: childFrames) {
+        case .ignore:
+            return
+        case .statusItem:
+            onStatusItemClick()
+            orderOut(nil)
+        case .outside:
+            orderOut(nil)
+        }
+    }
+
+    static func isDismissTrigger(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            return true
+        case .directTouch:
+            if event.phase.contains(.began) { return true }
+            let touches = event.touches(matching: .any, in: nil)
+            if touches.contains(where: { $0.phase == .began }) { return true }
+            return touches.isEmpty && event.phase.isEmpty
+        default:
+            return false
+        }
+    }
+
+    static func screenPoint(of event: NSEvent) -> NSPoint {
+        if let window = event.window {
+            return window.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
+        }
+        if event.type == .directTouch {
+            let touch = event.touches(matching: .began, in: nil).first
+            if let touch {
+                let point = touch.location(in: nil)
+                if point != .zero { return point }
+            }
+        }
+        if event.locationInWindow != .zero { return event.locationInWindow }
+        return NSEvent.mouseLocation
+    }
+
+    static func dismissAction(
+        at point: NSPoint,
+        panelFrame: NSRect,
+        statusItemRect: NSRect?,
+        childFrames: [NSRect]
+    ) -> PanelDismissAction {
+        if let statusItemRect, statusItemRect.contains(point) { return .statusItem }
+        if panelFrame.contains(point) { return .ignore }
+        if childFrames.contains(where: { $0.contains(point) }) { return .ignore }
+        return .outside
+    }
+
+    private func showOutsideCatchers() {
+        var frames = NSScreen.screens.map(\.visibleFrame)
+        if let statusFrame = statusItemRect() {
+            frames.append(statusFrame.insetBy(dx: -6, dy: -6))
+        }
+        while outsideCatchers.count < frames.count {
+            let catcher = OutsideClickPanel()
+            catcher.onClick = { [weak self] in self?.orderOut(nil) }
+            outsideCatchers.append(catcher)
+        }
+        for (frame, catcher) in zip(frames, outsideCatchers) {
+            catcher.setFrame(frame, display: false)
+            catcher.orderFront(nil)
+        }
+        for catcher in outsideCatchers.dropFirst(frames.count) {
+            catcher.orderOut(nil)
+        }
+    }
+
+    private func hideOutsideCatchers() {
+        for catcher in outsideCatchers {
+            catcher.orderOut(nil)
+        }
     }
 
     private func removeDismissMonitors() {
@@ -216,6 +314,55 @@ final class MenuBarPanel: NSPanel {
         }
         (materialView as? MenuBarMaterialView)?.apply(dark: dark)
     }
+}
+
+
+enum PanelDismissAction: Equatable {
+    case ignore
+    case outside
+    case statusItem
+}
+
+@MainActor
+private final class OutsideClickPanel: NSPanel {
+    var onClick: () -> Void = {}
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = NSColor.black.withAlphaComponent(0.001)
+        hasShadow = false
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        let view = OutsideClickView(frame: .zero)
+        view.autoresizingMask = [.width, .height]
+        view.onClick = { [weak self] in self?.onClick() }
+        contentView = view
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private final class OutsideClickView: NSView {
+    var onClick: () -> Void = {}
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        allowedTouchTypes = [.direct]
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick() }
+    override func rightMouseDown(with event: NSEvent) { onClick() }
+    override func otherMouseDown(with event: NSEvent) { onClick() }
+    override func touchesBegan(with event: NSEvent) { onClick() }
 }
 
 private final class MenuBarMaterialView: NSView {
